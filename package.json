@@ -1,0 +1,27 @@
+{
+  "name": "lic-flavia-psicologia-online",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode development",
+    "dev:prod": "vite --mode production",
+    "build": "vite build --mode production",
+    "build:dev": "vite build --mode development",
+    "build:prod": "vite build --mode production",
+    "preview": "vite preview --mode production",
+    "preview:dev": "vite preview --mode development",
+    "preview:prod": "vite preview --mode production",
+    "deploy": "npm run deploy:prod",
+    "deploy:dev": "npm run build:dev && npx -y firebase-tools@latest deploy --only hosting:dev",
+    "deploy:prod": "npm run build:prod && npx -y firebase-tools@latest deploy --only hosting:prod",
+    "deploy:rules": "npx -y firebase-tools@latest deploy --only firestore",
+    "emulators": "npx -y firebase-tools@latest emulators:start"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  },
+  "dependencies": {
+    "firebase": "^13.5.1"
+  }
+}

@@ -1,0 +1,414 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Lic. Flavia Online (Consejería Familiar)
+// ===============================================================
+//
+// This security rules file assumes the following Firestore data structures:
+//
+// Collection: admins
+// Document ID: {uid} (Firebase Auth UID of an administrator)
+// Fields: Managed exclusively via Firebase Console / Admin SDK.
+// Access: Self-get only (role detection). All list/writes denied from clients.
+//
+// Collection: config
+// Document ID: rules (single clinic configuration document)
+// Fields:
+//   - duration: int (required, 15..180) - session length in minutes
+//   - buffer: int (required, 0..60) - buffer between sessions in minutes
+//   - minHours: int (required, 0..168) - minimum notice hours for booking/changes
+//   - maxDays: int (required, 1..365) - maximum booking horizon in days
+//   - defaultFixedCount: int (required, 2..24) - default recurring series length
+//   - allowStudentFixed: bool (required) - whether students may book fixed series
+//   - whatsappNumber: string (required, 8..15 digits) - clinic WhatsApp number
+//   - blocked: list (required, max 365 YYYY-MM-DD strings) - blocked clinic dates
+//   - weekly: map (required, keys "0".."6" -> { on: bool, blocks: list <= 12 })
+//   - updatedAt: timestamp or ISO string (optional, 20..35 chars if string)
+//
+// Collection: students
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, must equal {uid})
+//   - dni: string (required, immutable for owner, 6..15 digits)
+//   - firstName: string (required, immutable for owner, 1..80 chars)
+//   - lastName: string (required, immutable for owner, 1..80 chars)
+//   - email: string (required, 3..150 chars, valid email format)
+//   - birthDate: string (required, immutable for owner, YYYY-MM-DD)
+//   - residenceTz: string (required, 3..64 chars, IANA timezone)
+//   - processStatus: string (required, 'Activo' | 'Alta'; must be 'Activo' on owner create)
+//   - createdAt: timestamp or ISO string (optional, immutable on update)
+//   - updatedAt: timestamp or ISO string (optional)
+// Note: Private clinical notes are stored separately in /studentNotes/{uid}.
+//
+// Collection: studentNotes
+// Document ID: {uid} (Student Firebase Auth UID)
+// Fields:
+//   - notes: string (required, 0..10000 chars) - private clinical notes
+//   - updatedAt: timestamp or ISO string (optional)
+// Access: Admin ONLY (students can never read or write).
+//
+// Collection: dniIndex
+// Document ID: {dni} (6..15 digit normalized DNI string)
+// Fields:
+//   - uid: string (required, 1..128 chars, owner Firebase Auth UID)
+// Access: Authenticated get (uniqueness check), create by self or admin,
+//         delete by owner or admin; list and update denied.
+//
+// Collection: appointments
+// Document ID: {apptId}
+// Fields:
+//   - studentId: string (required, immutable, 1..128 chars, owner UID)
+//   - start: string (required, 20..35 chars, ISO 8601 UTC datetime)
+//   - end: string (required, 20..35 chars, ISO 8601 UTC datetime, end > start)
+//   - tz: string (required, 3..64 chars, IANA timezone)
+//   - status: string (required, 'Confirmado' | 'Cancelado'; 'Confirmado' on student create)
+//   - modality: string (required, immutable for owner, 'suelta' | 'fija')
+//   - recurrence: null | string (required, immutable for owner, null | 'semanal' | 'quincenal')
+//   - seriesId: null | string (required, immutable for owner, null | 1..64 chars)
+//   - isLastSession: bool (required)
+//   - note: string (required, 0..500 chars)
+//   - createdAt: timestamp or ISO string (optional, immutable on update)
+//   - updatedAt: timestamp or ISO string (optional)
+//
+// Collection: bookedSlots
+// Document ID: {slotId} (mirrors {apptId}, contains NO PII)
+// Fields:
+//   - start: string (required, 20..35 chars, ISO 8601 UTC datetime)
+//   - end: string (required, 20..35 chars, ISO 8601 UTC datetime, end > start)
+//   - status: string (required, 'Confirmado' | 'Cancelado')
+//   - ownerUid: string (required, immutable, 1..128 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user is an admin via /admins/{uid}
+    function isAdmin() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // Check if the authenticated user owns the document ID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user owns the document via its uid field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Verify uid matches caller on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist on the incoming document
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified immutable fields are unchanged on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 150 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate YYYY-MM-DD date string format
+    function isValidCalendarDate(dateStr) {
+      return dateStr is string &&
+             dateStr.size() == 10 &&
+             dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // Validate ISO 8601 UTC/offset datetime string (20..35 chars)
+    function isValidIsoDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 20 &&
+             dateStr.size() <= 35 &&
+             dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$');
+    }
+
+    // Validate optional timestamp or bounded ISO string field
+    function isValidOptionalTimestampOrIso(data, field) {
+      return !(field in data) ||
+             data[field] is timestamp ||
+             isValidIsoDateString(data[field]);
+    }
+
+    // Validate a single HH:MM time block inside weekly schedule
+    function isValidTimeBlock(block) {
+      return block is map &&
+             block.keys().hasAll(['start', 'end']) &&
+             block.keys().hasOnly(['start', 'end']) &&
+             block.start is string &&
+             block.start.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             block.end is string &&
+             block.end.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$') &&
+             block.end > block.start;
+    }
+
+    // Validate a single day entry in weekly schedule
+    function isValidWeeklyDay(day) {
+      return day is map &&
+             day.keys().hasAll(['on', 'blocks']) &&
+             day.keys().hasOnly(['on', 'blocks']) &&
+             day.on is bool &&
+             day.blocks is list &&
+             day.blocks.size() <= 12 &&
+             (day.blocks.size() == 0 || isValidTimeBlock(day.blocks[0]));
+    }
+
+    // Validate weekly schedule map ("0".."6")
+    function isValidWeekly(weekly) {
+      return weekly is map &&
+             weekly.keys().hasAll(['0', '1', '2', '3', '4', '5', '6']) &&
+             weekly.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6']) &&
+             isValidWeeklyDay(weekly['0']) &&
+             isValidWeeklyDay(weekly['1']) &&
+             isValidWeeklyDay(weekly['2']) &&
+             isValidWeeklyDay(weekly['3']) &&
+             isValidWeeklyDay(weekly['4']) &&
+             isValidWeeklyDay(weekly['5']) &&
+             isValidWeeklyDay(weekly['6']);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidConfigRules(data) {
+      return hasRequiredFields(data, [
+               'duration', 'buffer', 'minHours', 'maxDays',
+               'defaultFixedCount', 'allowStudentFixed',
+               'whatsappNumber', 'blocked', 'weekly'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'duration', 'buffer', 'minHours', 'maxDays',
+               'defaultFixedCount', 'allowStudentFixed',
+               'whatsappNumber', 'blocked', 'weekly', 'updatedAt'
+             ]) &&
+             data.duration is int && data.duration >= 15 && data.duration <= 180 &&
+             data.buffer is int && data.buffer >= 0 && data.buffer <= 60 &&
+             data.minHours is int && data.minHours >= 0 && data.minHours <= 168 &&
+             data.maxDays is int && data.maxDays >= 1 && data.maxDays <= 365 &&
+             data.defaultFixedCount is int && data.defaultFixedCount >= 2 && data.defaultFixedCount <= 24 &&
+             data.allowStudentFixed is bool &&
+             data.whatsappNumber is string && data.whatsappNumber.matches('^[0-9]{8,15}$') &&
+             data.blocked is list && data.blocked.size() <= 365 &&
+             (data.blocked.size() == 0 || isValidCalendarDate(data.blocked[0])) &&
+             isValidWeekly(data.weekly) &&
+             isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidStudent(data, uid) {
+      return hasRequiredFields(data, [
+               'uid', 'dni', 'firstName', 'lastName',
+               'email', 'birthDate', 'residenceTz', 'processStatus'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'uid', 'dni', 'firstName', 'lastName',
+               'email', 'birthDate', 'residenceTz', 'processStatus',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid == uid &&
+             data.dni is string && data.dni.matches('^[0-9]{6,15}$') &&
+             data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80 &&
+             data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80 &&
+             isValidEmail(data.email) &&
+             isValidCalendarDate(data.birthDate) &&
+             data.residenceTz is string && data.residenceTz.size() >= 3 && data.residenceTz.size() <= 64 &&
+             data.processStatus in ['Activo', 'Alta'] &&
+             isValidOptionalTimestampOrIso(data, 'createdAt') &&
+             isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidStudentNote(data) {
+      return hasRequiredFields(data, ['notes']) &&
+             hasOnlyAllowedFields(data, ['notes', 'updatedAt']) &&
+             data.notes is string && data.notes.size() <= 10000 &&
+             isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidDniIndex(data, dni) {
+      return dni.matches('^[0-9]{6,15}$') &&
+             hasRequiredFields(data, ['uid']) &&
+             hasOnlyAllowedFields(data, ['uid']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128;
+    }
+
+    function isValidAppointment(data) {
+      return hasRequiredFields(data, [
+               'studentId', 'start', 'end', 'tz', 'status',
+               'modality', 'recurrence', 'seriesId', 'isLastSession', 'note'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'studentId', 'start', 'end', 'tz', 'status',
+               'modality', 'recurrence', 'seriesId', 'isLastSession', 'note',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             isValidIsoDateString(data.start) &&
+             isValidIsoDateString(data.end) &&
+             data.end > data.start &&
+             data.tz is string && data.tz.size() >= 3 && data.tz.size() <= 64 &&
+             data.status in ['Confirmado', 'Cancelado'] &&
+             data.modality in ['suelta', 'fija'] &&
+             (data.recurrence == null || data.recurrence in ['semanal', 'quincenal']) &&
+             (data.seriesId == null || (data.seriesId is string && data.seriesId.size() >= 1 && data.seriesId.size() <= 64)) &&
+             (data.modality != 'suelta' || (data.recurrence == null && data.seriesId == null)) &&
+             data.isLastSession is bool &&
+             data.note is string && data.note.size() <= 500 &&
+             isValidOptionalTimestampOrIso(data, 'createdAt') &&
+             isValidOptionalTimestampOrIso(data, 'updatedAt');
+    }
+
+    function isValidBookedSlot(data) {
+      return hasRequiredFields(data, ['start', 'end', 'status', 'ownerUid']) &&
+             hasOnlyAllowedFields(data, ['start', 'end', 'status', 'ownerUid']) &&
+             isValidIsoDateString(data.start) &&
+             isValidIsoDateString(data.end) &&
+             data.end > data.start &&
+             data.status in ['Confirmado', 'Cancelado'] &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. /admins/{uid} — Self-get for role detection; zero client writes
+    match /admins/{uid} {
+      allow get: if isOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // 2. /config/rules — Publicly readable clinic booking rules; admin-only writes
+    match /config/rules {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidConfigRules(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 3. /students/{uid} — Patient profiles (PII isolated to owner & admin)
+    match /students/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidStudent(request.resource.data, uid) &&
+                       (
+                         (isOwner(uid) && uidUnchanged() && request.resource.data.processStatus == 'Activo') ||
+                         isAdmin()
+                       );
+      allow update: if isValidStudent(request.resource.data, uid) &&
+                       uidNotModified() &&
+                       (
+                         (isOwner(uid) &&
+                          request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['email', 'residenceTz', 'processStatus', 'updatedAt'])) ||
+                         (isAdmin() && areImmutableFieldsUnchanged(['uid', 'createdAt']))
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // 4. /studentNotes/{uid} — Private clinical notes (Admin ONLY)
+    match /studentNotes/{uid} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidStudentNote(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 5. /dniIndex/{dni} — Global DNI uniqueness index (no listing, no updates)
+    match /dniIndex/{dni} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isValidDniIndex(request.resource.data, dni) &&
+                       (
+                         (isAuthenticated() && uidUnchanged()) ||
+                         isAdmin()
+                       );
+      allow update: if false;
+      allow delete: if isAdmin() || isDocOwner();
+    }
+
+    // 6. /appointments/{apptId} — Session bookings (owner & admin)
+    match /appointments/{apptId} {
+      allow read: if isAdmin() ||
+                     (isAuthenticated() && resource.data.studentId == request.auth.uid);
+      allow create: if isValidAppointment(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (isAuthenticated() &&
+                          request.resource.data.studentId == request.auth.uid &&
+                          request.resource.data.status == 'Confirmado')
+                       );
+      allow update: if isValidAppointment(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['studentId', 'createdAt']) &&
+                       (
+                         isAdmin() ||
+                         (isAuthenticated() &&
+                          resource.data.studentId == request.auth.uid &&
+                          request.resource.data.studentId == request.auth.uid &&
+                          resource.data.status == 'Confirmado' &&
+                          request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['start', 'end', 'tz', 'status', 'isLastSession', 'note', 'updatedAt']))
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // 7. /bookedSlots/{slotId} — Privacy-preserving availability mirror (NO PII)
+    match /bookedSlots/{slotId} {
+      allow read: if isAuthenticated();
+      allow create: if isValidBookedSlot(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (isAuthenticated() &&
+                          request.resource.data.ownerUid == request.auth.uid &&
+                          request.resource.data.status == 'Confirmado')
+                       );
+      allow update: if isValidBookedSlot(request.resource.data) &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       (
+                         isAdmin() ||
+                         (isAuthenticated() &&
+                          resource.data.ownerUid == request.auth.uid &&
+                          resource.data.status == 'Confirmado')
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // 8. Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

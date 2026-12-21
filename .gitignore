@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+.env.local
+.env.*.local
+.DS_Store
+Thumbs.db
