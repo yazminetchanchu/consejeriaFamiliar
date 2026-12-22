@@ -1,0 +1,856 @@
+export const ARG_TZ = 'America/Argentina/Buenos_Aires';
+export const DEFAULT_WHATSAPP = '5491100000000';
+export const MAX_WEEKLY_BLOCKS = 8;
+export const MAX_BLOCKED_DATES = 60;
+
+const INACTIVE_APPT_STATUSES = new Set(['Cancelado', 'Asistió']);
+
+export const RULE_CONFLICT_LABELS = {
+  blocked_day: 'Día bloqueado',
+  day_disabled: 'Día sin atención',
+  outside_hours: 'Fuera de horario actual'
+};
+
+export const COUNTRIES = [
+  { name: 'Argentina - Buenos Aires', short: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
+  { name: 'España - Madrid', short: 'España', tz: 'Europe/Madrid' },
+  { name: 'México - Ciudad de México', short: 'México', tz: 'America/Mexico_City' },
+  { name: 'Estados Unidos - Miami / Nueva York', short: 'Miami / NY', tz: 'America/New_York' },
+  { name: 'Estados Unidos - Los Ángeles', short: 'Los Ángeles', tz: 'America/Los_Angeles' },
+  { name: 'Chile - Santiago', short: 'Chile', tz: 'America/Santiago' },
+  { name: 'Colombia - Bogotá', short: 'Colombia', tz: 'America/Bogota' },
+  { name: 'Uruguay - Montevideo', short: 'Uruguay', tz: 'America/Montevideo' },
+  { name: 'Reino Unido - Londres', short: 'Londres', tz: 'Europe/London' },
+  { name: 'Australia - Sídney', short: 'Sídney', tz: 'Australia/Sydney' }
+];
+
+export const DAYS_NAME = {
+  1: 'Lunes',
+  2: 'Martes',
+  3: 'Miércoles',
+  4: 'Jueves',
+  5: 'Viernes',
+  6: 'Sábado',
+  0: 'Domingo'
+};
+
+export const meta = (tz) =>
+  COUNTRIES.find((c) => c.tz === tz) || { name: tz, short: String(tz || '').split('/').pop() || tz, tz };
+
+export const escHtml = (s) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+export const normalizeDni = (val) => String(val || '').replace(/\D/g, '').replace(/^0+/, '');
+export const isValidDni = (val) => {
+  const dni = normalizeDni(val);
+  return dni.length >= 6 && dni.length <= 15;
+};
+export const isValidEmail = (em) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(em || '').trim());
+export const fullName = (s) => (s ? `${s.firstName || ''} ${s.lastName || ''}`.trim() || 'Alumno' : 'Alumno');
+
+export function defaultRules() {
+  return {
+    duration: 50,
+    buffer: 10,
+    minHours: 12,
+    maxDays: 45,
+    defaultFixedCount: 4,
+    allowStudentFixed: true,
+    whatsappNumber: DEFAULT_WHATSAPP,
+    blocked: [],
+    weekly: {
+      1: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '19:00' }] },
+      2: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '18:00' }] },
+      3: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '19:00' }] },
+      4: { on: true, blocks: [{ start: '10:00', end: '14:00' }, { start: '18:00', end: '23:00' }] },
+      5: { on: true, blocks: [{ start: '09:00', end: '14:00' }] },
+      6: { on: false, blocks: [{ start: '10:00', end: '13:00' }] },
+      0: { on: false, blocks: [] }
+    }
+  };
+}
+
+// --- Cachés de Intl.DateTimeFormat para evitar instanciaciones costosas ---
+const _offsetFmtCache = new Map();
+const _partsFmtCache = new Map();
+const _dateFmtCache = new Map();
+const _chipFmtCache = new Map();
+const _fmtDateResultCache = new Map();
+const _fmtDayChipResultCache = new Map();
+
+function getOffsetFormatter(tz) {
+  let fmt = _offsetFmtCache.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    });
+    _offsetFmtCache.set(tz, fmt);
+  }
+  return fmt;
+}
+
+function getPartsFormatter(tz) {
+  let fmt = _partsFmtCache.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    });
+    _partsFmtCache.set(tz, fmt);
+  }
+  return fmt;
+}
+
+function getDateFormatter(tz, long) {
+  const key = `${tz}|${long ? 1 : 0}`;
+  let fmt = _dateFmtCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('es-ES', {
+      timeZone: tz,
+      ...(long
+        ? { weekday: 'long', day: 'numeric', month: 'long' }
+        : { weekday: 'short', day: 'numeric', month: 'short' })
+    });
+    _dateFmtCache.set(key, fmt);
+  }
+  return fmt;
+}
+
+function getChipFormatter(tz) {
+  let fmt = _chipFmtCache.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('es-ES', {
+      timeZone: tz,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short'
+    });
+    _chipFmtCache.set(tz, fmt);
+  }
+  return fmt;
+}
+
+// --- Conversión UTC <-> IANA en fecha exacta ---
+export function tzOffset(utc, tz) {
+  let year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+  const list = getOffsetFormatter(tz).formatToParts(utc);
+  for (let i = 0; i < list.length; i++) {
+    const x = list[i];
+    switch (x.type) {
+      case 'year': year = +x.value; break;
+      case 'month': month = +x.value; break;
+      case 'day': day = +x.value; break;
+      case 'hour': hour = x.value === '24' ? 0 : +x.value; break;
+      case 'minute': minute = +x.value; break;
+      case 'second': second = +x.value; break;
+    }
+  }
+  return Date.UTC(year, month - 1, day, hour, minute, second) - utc.getTime();
+}
+
+export function toUtc(dateStr, timeStr, tz) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  const g = new Date(Date.UTC(y, m - 1, d, hh, mm, 0));
+  const a = new Date(g.getTime() - tzOffset(g, tz));
+  return new Date(g.getTime() - tzOffset(a, tz));
+}
+
+export function parts(utc, tz) {
+  const d = typeof utc === 'string' ? new Date(utc) : utc;
+  let year = '', month = '', day = '', hour = '00', minute = '00';
+  const list = getPartsFormatter(tz).formatToParts(d);
+  for (let i = 0; i < list.length; i++) {
+    const x = list[i];
+    switch (x.type) {
+      case 'year': year = x.value; break;
+      case 'month': month = x.value; break;
+      case 'day': day = x.value; break;
+      case 'hour': hour = x.value === '24' ? '00' : x.value; break;
+      case 'minute': minute = x.value; break;
+    }
+  }
+  return { date: `${year}-${month}-${day}`, time: `${hour}:${minute}`, mins: +hour * 60 + +minute };
+}
+
+export function fmtDate(dateStr, tz, long = false) {
+  const cacheKey = `${tz}|${long ? 1 : 0}|${dateStr}`;
+  const cached = _fmtDateResultCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const u = toUtc(dateStr, '12:00', tz);
+  const s = getDateFormatter(tz, long).format(u);
+  const out = s.charAt(0).toUpperCase() + s.slice(1).replace('.', '');
+  if (_fmtDateResultCache.size > 400) _fmtDateResultCache.clear();
+  _fmtDateResultCache.set(cacheKey, out);
+  return out;
+}
+
+export function fmtDayChip(dateStr, tz) {
+  const cacheKey = `${tz}|${dateStr}`;
+  const cached = _fmtDayChipResultCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const u = toUtc(dateStr, '12:00', tz);
+  let wk = '', day = '', mon = '';
+  const list = getChipFormatter(tz).formatToParts(u);
+  for (let i = 0; i < list.length; i++) {
+    const x = list[i];
+    if (x.type === 'weekday') wk = x.value.replace('.', '');
+    else if (x.type === 'day') day = x.value;
+    else if (x.type === 'month') mon = x.value.replace('.', '');
+  }
+  const out = {
+    wk: wk.charAt(0).toUpperCase() + wk.slice(1),
+    day,
+    mon: mon.charAt(0).toUpperCase() + mon.slice(1)
+  };
+  if (_fmtDayChipResultCache.size > 200) _fmtDayChipResultCache.clear();
+  _fmtDayChipResultCache.set(cacheKey, out);
+  return out;
+}
+
+export const nowTimeInTz = (tz, now = new Date()) => parts(now, tz).time;
+export const addDays = (dStr, n, tz) => parts(new Date(toUtc(dStr, '12:00', tz).getTime() + n * 86400000), tz).date;
+export const toM = (s) => {
+  const [h, m] = s.split(':').map(Number);
+  return h * 60 + m;
+};
+export const toH = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * Computes signed calendar day difference between targetDate and baseDate (target - base).
+ * Returns +1 when targetDate is the next day, -1 when previous day, 0 when same day.
+ */
+export function calendarDayDiff(baseDateStr, targetDateStr) {
+  if (!baseDateStr || !targetDateStr || baseDateStr === targetDateStr) return 0;
+  const [by, bm, bd] = baseDateStr.split('-').map(Number);
+  const [ty, tm, td] = targetDateStr.split('-').map(Number);
+  const bMs = Date.UTC(by, bm - 1, bd);
+  const tMs = Date.UTC(ty, tm - 1, td);
+  return Math.round((tMs - bMs) / 86400000);
+}
+
+export function formatDayOffsetBadge(dayDiff) {
+  if (!dayDiff) return '';
+  return dayDiff > 0 ? `+${dayDiff}d` : `${dayDiff}d`;
+}
+
+export function getDowInTz(dateStr, tz = ARG_TZ) {
+  const noon = toUtc(dateStr, '12:00', tz);
+  return new Date(noon.getTime() + tzOffset(noon, tz)).getUTCDay();
+}
+
+export function getCurrentWeekBounds(tz = ARG_TZ, now = new Date()) {
+  const todayStr = parts(now, tz).date;
+  const dow = getDowInTz(todayStr, tz);
+  const daysSinceMon = (dow + 6) % 7;
+  const monStr = addDays(todayStr, -daysSinceMon, tz);
+  const nextMonStr = addDays(monStr, 7, tz);
+  return {
+    startDate: monStr,
+    endDate: addDays(monStr, 6, tz),
+    startMs: toUtc(monStr, '00:00', tz).getTime(),
+    endMs: toUtc(nextMonStr, '00:00', tz).getTime()
+  };
+}
+
+export function isInCurrentWeek(iso, tz = ARG_TZ, now = new Date()) {
+  const ms = new Date(iso).getTime();
+  const wk = getCurrentWeekBounds(tz, now);
+  return ms >= wk.startMs && ms < wk.endMs;
+}
+
+export function isActiveAppointmentStatus(status) {
+  return !INACTIVE_APPT_STATUSES.has(status);
+}
+
+export function isFutureActive(a, nowMs = Date.now()) {
+  return Boolean(a && isActiveAppointmentStatus(a.status) && new Date(a.end).getTime() > nowMs);
+}
+
+export function visibleApptsList(appts, now = new Date()) {
+  const wk = getCurrentWeekBounds(ARG_TZ, now);
+  const nowMs = now.getTime();
+  return appts.filter((a) => {
+    const startMs = new Date(a.start).getTime();
+    const endMs = new Date(a.end).getTime();
+    if (startMs >= wk.startMs && startMs < wk.endMs) return true;
+    if (endMs > nowMs && a.status !== 'Cancelado') return true;
+    return false;
+  });
+}
+
+export function hasOverlap(startIso, endIso, excludeId = null, sourceList = []) {
+  const s = new Date(startIso).getTime();
+  const e = new Date(endIso).getTime();
+  return sourceList.some(
+    (a) =>
+      a.status !== 'Cancelado' &&
+      a.id !== excludeId &&
+      s < new Date(a.end).getTime() &&
+      e > new Date(a.start).getTime()
+  );
+}
+
+/**
+ * Generates available booking slots for `targetTz`, sorted chronologically and deduplicated
+ * even if weekly schedule blocks overlap.
+ */
+export function getFreeSlotsFor({
+  rules,
+  busySlots,
+  targetTz,
+  excludeId = null,
+  checkMinHours = true,
+  now = new Date()
+}) {
+  const r = rules;
+  const step = r.duration + r.buffer;
+  if (step <= 0 || r.duration <= 0) return [];
+  const nowMs = now.getTime();
+  const noticeMs = checkMinHours ? r.minHours * 3600000 : Math.min(r.minHours * 3600000, 1800000);
+  const minMs = nowMs + noticeMs;
+  const maxMs = nowMs + r.maxDays * 86400000;
+  const durMs = r.duration * 60000;
+  const today = parts(now, ARG_TZ).date;
+  const blockedSet = new Set(r.blocked || []);
+  const sameTz = targetTz === ARG_TZ;
+
+  // Pre-parse active busy ranges once for O(1) numeric comparison inside the loop
+  const activeBusy = [];
+  if (Array.isArray(busySlots)) {
+    for (let i = 0; i < busySlots.length; i++) {
+      const a = busySlots[i];
+      if (!a || a.status === 'Cancelado' || a.id === excludeId) continue;
+      const bs = new Date(a.start).getTime();
+      const be = new Date(a.end).getTime();
+      if (be > minMs && bs < maxMs + durMs) {
+        activeBusy.push({ startMs: bs, endMs: be });
+      }
+    }
+  }
+
+  const list = [];
+  const seenStarts = new Set();
+
+  for (let i = 0; i <= r.maxDays + 1; i++) {
+    const dStr = addDays(today, i, ARG_TZ);
+    if (blockedSet.has(dStr)) continue;
+    const dow = getDowInTz(dStr, ARG_TZ);
+    const dayR = r.weekly[dow] || r.weekly[String(dow)];
+    if (!dayR || !dayR.on) continue;
+
+    const sortedBlocks = (dayR.blocks || [])
+      .filter((b) => b?.start && b?.end)
+      .sort((a, b) => toM(a.start) - toM(b.start));
+    for (const b of sortedBlocks) {
+      const startMin = toM(b.start);
+      const endMin = toM(b.end);
+      if (startMin >= endMin) continue;
+      for (let m = startMin; m + r.duration <= endMin; m += step) {
+        const sUtc = toUtc(dStr, toH(m), ARG_TZ);
+        const sMs = sUtc.getTime();
+        if (sMs < minMs || sMs > maxMs) continue;
+        if (seenStarts.has(sMs)) continue;
+        const eMs = sMs + durMs;
+
+        let overlaps = false;
+        for (let j = 0; j < activeBusy.length; j++) {
+          if (sMs < activeBusy[j].endMs && eMs > activeBusy[j].startMs) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) continue;
+
+        seenStarts.add(sMs);
+        const startIso = sUtc.toISOString();
+        const endIso = new Date(eMs).toISOString();
+        const pA = parts(sUtc, ARG_TZ);
+        const pC = sameTz ? pA : parts(sUtc, targetTz);
+        const cliVsArgDiff = sameTz ? 0 : calendarDayDiff(pA.date, pC.date);
+        const argVsCliDiff = sameTz ? 0 : -cliVsArgDiff;
+        list.push({
+          start: startIso,
+          end: endIso,
+          argDate: pA.date,
+          argTime: pA.time,
+          cliDate: pC.date,
+          cliTime: pC.time,
+          cliMins: pC.mins,
+          diffDay: !sameTz && pA.date !== pC.date,
+          cliVsArgDiff,
+          argVsCliDiff
+        });
+      }
+    }
+  }
+  return list.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+}
+
+/**
+ * Builds candidate occurrences for a single or recurring (weekly/biweekly) session series.
+ */
+export function buildSeriesOccurrencesFor({ rules, startUtc, modality, count, slotSource = [], targetTz = ARG_TZ }) {
+  if (modality === 'suelta') {
+    const endIso = new Date(new Date(startUtc).getTime() + rules.duration * 60000).toISOString();
+    const pA = parts(startUtc, ARG_TZ);
+    const pC = parts(startUtc, targetTz);
+    return [
+      {
+        dateStr: pA.date,
+        cliDateStr: pC.date,
+        cliTime: pC.time,
+        argTime: pA.time,
+        start: startUtc,
+        end: endIso,
+        conflict: hasOverlap(startUtc, endIso, null, slotSource),
+        blocked: rules.blocked.includes(pA.date)
+      }
+    ];
+  }
+  const stepDays = modality === 'quincenal' ? 14 : 7;
+  const pArg = parts(startUtc, ARG_TZ);
+  const res = [];
+  for (let i = 0; i < count; i++) {
+    const dStr = addDays(pArg.date, i * stepDays, ARG_TZ);
+    const sUtc = toUtc(dStr, pArg.time, ARG_TZ);
+    const eUtc = new Date(sUtc.getTime() + rules.duration * 60000);
+    const pC = parts(sUtc, targetTz);
+    res.push({
+      dateStr: dStr,
+      cliDateStr: pC.date,
+      cliTime: pC.time,
+      argTime: pArg.time,
+      start: sUtc.toISOString(),
+      end: eUtc.toISOString(),
+      blocked: rules.blocked.includes(dStr),
+      conflict: hasOverlap(sUtc.toISOString(), eUtc.toISOString(), null, slotSource)
+    });
+  }
+  return res;
+}
+
+/**
+ * Evaluates whether a student can cancel or reschedule a given appointment under `minHours`.
+ */
+export function canStudentModifyAppointment(appt, minHours, nowMs = Date.now()) {
+  if (!appt || appt.status === 'Cancelado') return { allowed: false, reason: 'cancelled', hoursUntil: 0 };
+  const hoursUntil = (new Date(appt.start).getTime() - nowMs) / 3600000;
+  if (hoursUntil < minHours) {
+    return { allowed: false, reason: 'too_soon', hoursUntil };
+  }
+  return { allowed: true, reason: null, hoursUntil };
+}
+
+/**
+ * Computes which appointments are affected by a cancellation and whether the student's
+ * processStatus should transition to 'Alta'.
+ */
+export function evaluateCancellationPlan({ appts, targetAppt, scope = 'one', isLast = false, nowMs = Date.now() }) {
+  if (!targetAppt) return { affected: [], remainingFutureCount: 0, nextProcessStatus: null };
+  let affected = [];
+  if (scope === 'series' && targetAppt.seriesId) {
+    const tMs = new Date(targetAppt.start).getTime();
+    affected = appts.filter(
+      (x) =>
+        x.seriesId === targetAppt.seriesId &&
+        new Date(x.start).getTime() >= tMs &&
+        x.status !== 'Cancelado'
+    );
+  } else {
+    affected = [targetAppt];
+  }
+
+  const affectedIds = new Set(affected.map((x) => x.id));
+  const remainingFutureCount = appts.filter(
+    (x) => x.studentId === targetAppt.studentId && !affectedIds.has(x.id) && isFutureActive(x, nowMs)
+  ).length;
+
+  const nextProcessStatus = isLast && remainingFutureCount === 0 ? 'Alta' : null;
+  return { affected, remainingFutureCount, nextProcessStatus };
+}
+
+// --- WhatsApp, Google Calendar e ICS ---
+export function getCleanWhatsAppNumber(rules) {
+  const digits = String(rules?.whatsappNumber || DEFAULT_WHATSAPP).replace(/\D/g, '');
+  return digits || DEFAULT_WHATSAPP;
+}
+
+export function buildWhatsAppReminderTextFor({ appt, student, fallbackTz = ARG_TZ }) {
+  const tz = appt.tz || fallbackTz;
+  const pC = parts(appt.start, tz);
+  const pA = parts(appt.start, ARG_TZ);
+  const nombre = student ? fullName(student) : '';
+  const fecha = fmtDate(pC.date, tz, true).toLowerCase().replace(',', '');
+  const refArg = tz !== ARG_TZ ? ` (${pA.time} hs Argentina)` : '';
+  return `Hola Flavia, soy ${nombre}, reservé un turno para el ${fecha} a las ${pC.time} hs${refArg}.`;
+}
+
+export function buildWhatsAppReminderUrlFor({ appt, student, rules, fallbackTz = ARG_TZ }) {
+  if (!appt) return '#';
+  const text = buildWhatsAppReminderTextFor({ appt, student, fallbackTz });
+  return `https://wa.me/${getCleanWhatsAppNumber(rules)}?text=${encodeURIComponent(text)}`;
+}
+
+export function toCalUtc(iso) {
+  return new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function buildGoogleCalendarUrlFor({ appt, fallbackTz = ARG_TZ }) {
+  if (!appt) return '#';
+  const tz = appt.tz || fallbackTz;
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: 'Sesión de Consejería Familiar · Lic. Flavia',
+    dates: `${toCalUtc(appt.start)}/${toCalUtc(appt.end)}`,
+    ctz: tz,
+    details: appt.note ? `Nota: ${appt.note}` : 'Sesión online con la Lic. Flavia.'
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function escapeIcsText(str) {
+  return String(str || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
+/**
+ * Generates an RFC 5545 .ics calendar file for Apple Calendar, Outlook, and mobile calendars.
+ */
+export function buildIcsContent({ appt, student, now = new Date() }) {
+  if (!appt) return '';
+  const tz = appt.tz || ARG_TZ;
+  const pA = parts(appt.start, ARG_TZ);
+  const pC = parts(appt.start, tz);
+  const uid = `${appt.id || 'turno'}@licflavia.online`;
+  const summary = 'Sesión de Consejería Familiar · Lic. Flavia';
+  const detailsParts = [
+    student ? `Paciente/Alumno: ${fullName(student)}` : null,
+    `Horario local (${meta(tz).short}): ${pC.time} hs`,
+    tz !== ARG_TZ ? `Referencia Argentina: ${pA.time} hs` : null,
+    appt.modality === 'fija' ? `Modalidad: Fija ${appt.recurrence || ''}`.trim() : 'Modalidad: Sesión suelta',
+    appt.note ? `Nota: ${appt.note}` : null
+  ].filter(Boolean);
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Lic. Flavia//Psicologia Online//ES',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${escapeIcsText(uid)}`,
+    `DTSTAMP:${toCalUtc(now.toISOString())}`,
+    `DTSTART:${toCalUtc(appt.start)}`,
+    `DTEND:${toCalUtc(appt.end)}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(detailsParts.join('\n'))}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-PT30M',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Recordatorio de sesión online en 30 minutos',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n');
+}
+
+// --- Nuevas funciones analíticas y de filtrado para Admin ---
+
+/**
+ * Filters students by search query (name, DNI, email, country) and process status ('all' | 'Activo' | 'Alta').
+ */
+export function filterStudentsList(students, { query = '', status = 'all' } = {}) {
+  const q = String(query || '').trim().toLowerCase();
+  return students.filter((s) => {
+    if (status && status !== 'all' && s.processStatus !== status) return false;
+    if (!q) return true;
+    const country = meta(s.residenceTz);
+    const haystack = [
+      fullName(s),
+      s.dni,
+      s.email,
+      country.name,
+      country.short,
+      s.notes || ''
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+/**
+ * Computes real-time clinical dashboard summary metrics for the admin panel.
+ */
+export function computeAdminSummary({ students = [], appts = [], now = new Date() }) {
+  const todayArg = parts(now, ARG_TZ).date;
+  const nowMs = now.getTime();
+  const activeAppts = appts.filter((a) => a.status !== 'Cancelado');
+  const todayCount = activeAppts.filter((a) => parts(a.start, ARG_TZ).date === todayArg).length;
+  const weekCount = activeAppts.filter((a) => isInCurrentWeek(a.start, ARG_TZ, now)).length;
+  const activeStudentsCount = students.filter((s) => s.processStatus === 'Activo').length;
+  const upcoming = activeAppts
+    .filter((a) => new Date(a.end).getTime() > nowMs)
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+  const nextAppt = upcoming[0] || null;
+  const nextStudent = nextAppt ? students.find((s) => s.id === nextAppt.studentId) || null : null;
+
+  return {
+    todayCount,
+    weekCount,
+    activeStudentsCount,
+    totalStudentsCount: students.length,
+    nextAppt,
+    nextStudent
+  };
+}
+
+/**
+ * Builds a clean plain-text daily agenda summary for copying or sending to WhatsApp.
+ */
+export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = [] }) {
+  const dayActive = appts
+    .filter((a) => a.status !== 'Cancelado' && parts(a.start, ARG_TZ).date === dateStr)
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+  const header = `Agenda ${fmtDate(dateStr, ARG_TZ, true)} (Hora Argentina):`;
+  if (dayActive.length === 0) return `${header}\nSin sesiones agendadas.`;
+  const lines = dayActive.map((a) => {
+    const st = students.find((s) => s.id === a.studentId);
+    const pA = parts(a.start, ARG_TZ);
+    const pC = parts(a.start, a.tz || ARG_TZ);
+    const loc = a.tz && a.tz !== ARG_TZ ? ` · ${pC.time} hs ${meta(a.tz).short}` : '';
+    const mod = a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta';
+    return `- ${pA.time} hs · ${fullName(st)} (${mod}${loc})`;
+  });
+  return `${header}\n${lines.join('\n')}`;
+}
+
+/**
+ * Checks whether a proposed weekly block overlaps any other existing block on the same day.
+ */
+export function hasWeeklyBlockOverlap(blocks, candidate, ignoreIdx = -1) {
+  const cStart = toM(candidate.start);
+  const cEnd = toM(candidate.end);
+  if (cStart >= cEnd) return true;
+  return (blocks || []).some((b, idx) => {
+    if (idx === ignoreIdx) return false;
+    return cStart < toM(b.end) && cEnd > toM(b.start);
+  });
+}
+
+/**
+ * Returns a deep clone of a clinic rules object so proposed edits can be evaluated
+ * without mutating live state.
+ */
+export function cloneRules(rules) {
+  const weekly = {};
+  for (let d = 0; d <= 6; d++) {
+    const src = rules?.weekly?.[d] || rules?.weekly?.[String(d)] || { on: false, blocks: [] };
+    weekly[d] = {
+      on: Boolean(src.on),
+      blocks: Array.isArray(src.blocks)
+        ? src.blocks.map((b) => ({ start: String(b.start), end: String(b.end) }))
+        : []
+    };
+  }
+  return {
+    ...rules,
+    blocked: Array.isArray(rules?.blocked) ? [...rules.blocked] : [],
+    weekly
+  };
+}
+
+/**
+ * Normalizes blocked dates: validates YYYY-MM-DD, purges dates strictly before `todayArg`,
+ * deduplicates, sorts chronologically, and caps to `maxCount` (default 60).
+ */
+export function purgePastBlockedDates(
+  blocked = [],
+  todayArg = parts(new Date(), ARG_TZ).date,
+  maxCount = MAX_BLOCKED_DATES
+) {
+  const validRe = /^\d{4}-\d{2}-\d{2}$/;
+  const unique = new Set();
+  for (const item of Array.isArray(blocked) ? blocked : []) {
+    const d = String(item || '').trim();
+    if (!validRe.test(d)) continue;
+    if (todayArg && d < todayArg) continue;
+    unique.add(d);
+  }
+  return [...unique].sort().slice(0, maxCount);
+}
+
+/**
+ * Evaluates whether an appointment (start..end) complies with clinic availability rules
+ * in Argentina base time (`ARG_TZ`), checking blocked dates, disabled weekdays, and
+ * full containment within at least one active time block (including 24:00 end boundary).
+ */
+export function evaluateAppointmentAgainstRules(appt, rules) {
+  const pStart = parts(appt.start, ARG_TZ);
+  const pEnd = parts(appt.end, ARG_TZ);
+  const argDate = pStart.date;
+  const dow = getDowInTz(argDate, ARG_TZ);
+
+  const dayDiff = calendarDayDiff(pStart.date, pEnd.date);
+  const startMin = pStart.mins;
+  let endMin = pEnd.mins;
+  if (dayDiff === 1 && pEnd.mins === 0) {
+    endMin = 1440;
+  } else if (dayDiff > 0) {
+    endMin = dayDiff * 1440 + pEnd.mins;
+  }
+
+  const base = {
+    argDate,
+    argStart: pStart.time,
+    argEnd: endMin === 1440 ? '24:00' : pEnd.time,
+    dow
+  };
+
+  if (Array.isArray(rules?.blocked) && rules.blocked.includes(argDate)) {
+    return {
+      compliant: false,
+      reason: 'blocked_day',
+      label: RULE_CONFLICT_LABELS.blocked_day,
+      ...base
+    };
+  }
+
+  const dayRule = rules?.weekly?.[dow] || rules?.weekly?.[String(dow)];
+  if (!dayRule || !dayRule.on) {
+    return {
+      compliant: false,
+      reason: 'day_disabled',
+      label: RULE_CONFLICT_LABELS.day_disabled,
+      ...base
+    };
+  }
+
+  const blocks = Array.isArray(dayRule.blocks) ? dayRule.blocks : [];
+  const fitsInBlock = blocks.some((b) => {
+    if (!b?.start || !b?.end) return false;
+    const bStart = toM(b.start);
+    const bEnd = toM(b.end);
+    return bStart < bEnd && startMin >= bStart && endMin <= bEnd;
+  });
+
+  if (!fitsInBlock) {
+    return {
+      compliant: false,
+      reason: 'outside_hours',
+      label: RULE_CONFLICT_LABELS.outside_hours,
+      ...base
+    };
+  }
+
+  return { compliant: true, reason: null, label: null, ...base };
+}
+
+/**
+ * Computes active future appointments affected when transitioning from `currentRules`
+ * to `nextRules` (or all currently non-compliant future active appointments when
+ * `currentRules` is null). Never mutates appointments or rules.
+ */
+export function findAffectedAppointmentsForRulesChange({
+  currentRules = null,
+  nextRules,
+  appts = [],
+  students = [],
+  now = new Date()
+}) {
+  const nowMs = now instanceof Date ? now.getTime() : Number(now);
+  const studentById = new Map(students.map((s) => [s.id, s]));
+
+  const futureActive = (Array.isArray(appts) ? appts : [])
+    .filter((a) => isFutureActive(a, nowMs))
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+
+  const affected = [];
+  const allNonCompliant = [];
+
+  for (const appt of futureActive) {
+    const nextEval = evaluateAppointmentAgainstRules(appt, nextRules);
+    if (nextEval.compliant) continue;
+
+    const student = studentById.get(appt.studentId) || null;
+    const tz = appt.tz || student?.residenceTz || ARG_TZ;
+    const pCli = parts(appt.start, tz);
+    const entry = {
+      appt,
+      id: appt.id,
+      studentId: appt.studentId,
+      studentName: student ? fullName(student) : 'Alumno',
+      countryShort: meta(tz).short,
+      tz,
+      cliDate: pCli.date,
+      cliTime: pCli.time,
+      isSeries: Boolean(appt.modality === 'fija' || appt.seriesId),
+      seriesId: appt.seriesId || null,
+      recurrence: appt.recurrence || null,
+      ...nextEval
+    };
+
+    allNonCompliant.push(entry);
+
+    if (!currentRules) {
+      affected.push(entry);
+    } else {
+      const prevEval = evaluateAppointmentAgainstRules(appt, currentRules);
+      if (prevEval.compliant || prevEval.reason !== nextEval.reason) {
+        affected.push(entry);
+      }
+    }
+  }
+
+  const groupDates = (list) => {
+    const byDate = new Map();
+    for (const item of list) {
+      const cur = byDate.get(item.argDate);
+      if (cur) {
+        cur.count += 1;
+        cur.items.push(item);
+      } else {
+        byDate.set(item.argDate, { dateStr: item.argDate, count: 1, items: [item] });
+      }
+    }
+    return [...byDate.values()].sort((a, b) => (a.dateStr < b.dateStr ? -1 : a.dateStr > b.dateStr ? 1 : 0));
+  };
+
+  const affectedDates = groupDates(affected);
+  const allNonCompliantDates = groupDates(allNonCompliant);
+  const seriesIds = new Set(affected.filter((x) => x.seriesId).map((x) => x.seriesId));
+  const seriesOccurrencesCount = affected.filter((x) => x.isSeries).length;
+
+  return {
+    affected,
+    affectedDates,
+    allNonCompliant,
+    allNonCompliantDates,
+    count: affected.length,
+    singleCount: affected.length - seriesOccurrencesCount,
+    seriesOccurrencesCount,
+    uniqueSeriesCount: seriesIds.size,
+    firstAffectedDate: affectedDates[0]?.dateStr || null
+  };
+}

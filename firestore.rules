@@ -21,8 +21,8 @@ rules_version = '2';
 //   - defaultFixedCount: int (required, 2..24) - default recurring series length
 //   - allowStudentFixed: bool (required) - whether students may book fixed series
 //   - whatsappNumber: string (required, 8..15 digits) - clinic WhatsApp number
-//   - blocked: list (required, max 365 YYYY-MM-DD strings) - blocked clinic dates
-//   - weekly: map (required, keys "0".."6" -> { on: bool, blocks: list <= 12 })
+//   - blocked: list (required, max 60 YYYY-MM-DD strings) - blocked clinic dates
+//   - weekly: map (required, keys "0".."6" -> { on: bool, blocks: list <= 8 })
 //   - updatedAt: timestamp or ISO string (optional, 20..35 chars if string)
 //
 // Collection: students
@@ -143,10 +143,9 @@ service cloud.firestore {
              email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
-    // Validate YYYY-MM-DD date string format
+    // Validate YYYY-MM-DD date string format (anchored regex enforces exact length 10)
     function isValidCalendarDate(dateStr) {
       return dateStr is string &&
-             dateStr.size() == 10 &&
              dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
@@ -165,33 +164,99 @@ service cloud.firestore {
              isValidIsoDateString(data[field]);
     }
 
-    // Validate a single HH:MM time block inside weekly schedule
-    function isValidTimeBlock(block) {
-      return block is map &&
-             block.keys().hasAll(['start', 'end']) &&
-             block.keys().hasOnly(['start', 'end']) &&
-             block.start is string &&
-             block.start.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
-             block.end is string &&
-             block.end.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$') &&
-             block.end > block.start;
+    // Validate a chunk of 1..10 blocked YYYY-MM-DD date strings
+    function isValidBlockedChunk10(chunk) {
+      let n = chunk.size();
+      return n == 10
+        ? (isValidCalendarDate(chunk[0]) &&
+           isValidCalendarDate(chunk[1]) &&
+           isValidCalendarDate(chunk[2]) &&
+           isValidCalendarDate(chunk[3]) &&
+           isValidCalendarDate(chunk[4]) &&
+           isValidCalendarDate(chunk[5]) &&
+           isValidCalendarDate(chunk[6]) &&
+           isValidCalendarDate(chunk[7]) &&
+           isValidCalendarDate(chunk[8]) &&
+           isValidCalendarDate(chunk[9]))
+        : (isValidCalendarDate(chunk[0]) &&
+           (n <= 1 || isValidCalendarDate(chunk[1])) &&
+           (n <= 2 || isValidCalendarDate(chunk[2])) &&
+           (n <= 3 || isValidCalendarDate(chunk[3])) &&
+           (n <= 4 || isValidCalendarDate(chunk[4])) &&
+           (n <= 5 || isValidCalendarDate(chunk[5])) &&
+           (n <= 6 || isValidCalendarDate(chunk[6])) &&
+           (n <= 7 || isValidCalendarDate(chunk[7])) &&
+           (n <= 8 || isValidCalendarDate(chunk[8])));
     }
 
-    // Validate a single day entry in weekly schedule
+    // Validate up to 60 blocked YYYY-MM-DD date strings (every element 0..59)
+    function isValidBlockedList(list) {
+      let n = list.size();
+      return n == 0 || (
+        n <= 60 &&
+        isValidBlockedChunk10(list[0 : (n < 10 ? n : 10)]) &&
+        (n <= 10 || isValidBlockedChunk10(list[10 : (n < 20 ? n : 20)])) &&
+        (n <= 20 || isValidBlockedChunk10(list[20 : (n < 30 ? n : 30)])) &&
+        (n <= 30 || isValidBlockedChunk10(list[30 : (n < 40 ? n : 40)])) &&
+        (n <= 40 || isValidBlockedChunk10(list[40 : (n < 50 ? n : 50)])) &&
+        (n <= 50 || isValidBlockedChunk10(list[50 : n]))
+      );
+    }
+
+    // Validate a single HH:MM time block inside weekly schedule.
+    // Accessing block.start/block.end rejects missing keys; block.size() == 2 rejects extraneous keys.
+    function isValidTimeBlock(block) {
+      let s = block.start;
+      let e = block.end;
+      return block is map &&
+             block.size() == 2 &&
+             s is string &&
+             e is string &&
+             s.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+             e.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$') &&
+             e > s;
+    }
+
+    // Validate up to 8 HH:MM time blocks for a weekday (every element 0..7)
+    function isValidTimeBlocksList(blocks) {
+      let n = blocks.size();
+      return n == 0 || (
+        n <= 8 && (
+          n == 8
+            ? (isValidTimeBlock(blocks[0]) &&
+               isValidTimeBlock(blocks[1]) &&
+               isValidTimeBlock(blocks[2]) &&
+               isValidTimeBlock(blocks[3]) &&
+               isValidTimeBlock(blocks[4]) &&
+               isValidTimeBlock(blocks[5]) &&
+               isValidTimeBlock(blocks[6]) &&
+               isValidTimeBlock(blocks[7]))
+            : (isValidTimeBlock(blocks[0]) &&
+               (n <= 1 || isValidTimeBlock(blocks[1])) &&
+               (n <= 2 || isValidTimeBlock(blocks[2])) &&
+               (n <= 3 || isValidTimeBlock(blocks[3])) &&
+               (n <= 4 || isValidTimeBlock(blocks[4])) &&
+               (n <= 5 || isValidTimeBlock(blocks[5])) &&
+               (n <= 6 || isValidTimeBlock(blocks[6])))
+        )
+      );
+    }
+
+    // Validate a single day entry in weekly schedule.
+    // Accessing day.on/day.blocks rejects missing keys; day.size() == 2 rejects extraneous keys.
     function isValidWeeklyDay(day) {
+      let b = day.blocks;
       return day is map &&
-             day.keys().hasAll(['on', 'blocks']) &&
-             day.keys().hasOnly(['on', 'blocks']) &&
+             day.size() == 2 &&
              day.on is bool &&
-             day.blocks is list &&
-             day.blocks.size() <= 12 &&
-             (day.blocks.size() == 0 || isValidTimeBlock(day.blocks[0]));
+             b is list &&
+             isValidTimeBlocksList(b);
     }
 
     // Validate weekly schedule map ("0".."6")
     function isValidWeekly(weekly) {
       return weekly is map &&
-             weekly.keys().hasAll(['0', '1', '2', '3', '4', '5', '6']) &&
+             weekly.size() == 7 &&
              weekly.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6']) &&
              isValidWeeklyDay(weekly['0']) &&
              isValidWeeklyDay(weekly['1']) &&
@@ -224,8 +289,7 @@ service cloud.firestore {
              data.defaultFixedCount is int && data.defaultFixedCount >= 2 && data.defaultFixedCount <= 24 &&
              data.allowStudentFixed is bool &&
              data.whatsappNumber is string && data.whatsappNumber.matches('^[0-9]{8,15}$') &&
-             data.blocked is list && data.blocked.size() <= 365 &&
-             (data.blocked.size() == 0 || isValidCalendarDate(data.blocked[0])) &&
+             data.blocked is list && isValidBlockedList(data.blocked) &&
              isValidWeekly(data.weekly) &&
              isValidOptionalTimestampOrIso(data, 'updatedAt');
     }

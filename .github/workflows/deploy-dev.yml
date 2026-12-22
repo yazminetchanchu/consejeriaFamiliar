@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build_and_deploy_dev:
-    name: Build y Deploy a Hosting Dev
+    name: Build y Deploy a Dev (Hosting + Firestore)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout del repositorio
@@ -30,14 +30,25 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Ejecutar pruebas automatizadas
+        run: npm test
+
       - name: Compilar entorno de desarrollo
         run: npm run build:dev
+
+      - name: Desplegar reglas e índices de Firestore (dev)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE_DEV }}
+        run: |
+          printf '%s' "$FIREBASE_SA" > "$RUNNER_TEMP/firebase-sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json" \
+            npx -y firebase-tools@latest deploy --only firestore --config firebase.dev.json --project lic-flavia-online-dev --non-interactive
 
       - name: Desplegar a Firebase Hosting (dev)
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE }}
-          projectId: lic-flavia-online
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE_DEV }}
+          projectId: lic-flavia-online-dev
           target: dev
           channelId: live

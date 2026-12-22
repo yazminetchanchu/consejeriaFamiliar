@@ -33,6 +33,9 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Ejecutar pruebas automatizadas
+        run: npm test
+
       - name: Compilar entorno de desarrollo
         run: npm run build:dev
 
@@ -40,7 +43,7 @@ jobs:
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE }}
-          projectId: lic-flavia-online
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE_DEV }}
+          projectId: lic-flavia-online-dev
           target: dev
           expires: 7d

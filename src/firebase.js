@@ -11,9 +11,14 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  memoryLocalCache,
   connectFirestoreEmulator,
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   writeBatch,
@@ -21,20 +26,31 @@ import {
   serverTimestamp,
   collection,
   getDocs,
+  getDocsFromServer,
+  onSnapshot,
   query,
   where,
   orderBy
 } from 'firebase/firestore';
 import {
-  execute,
-  field,
-  variable,
-  ascending
-} from 'firebase/firestore/pipelines';
+  ARG_TZ,
+  MAX_WEEKLY_BLOCKS,
+  MAX_BLOCKED_DATES,
+  parts,
+  toM,
+  purgePastBlockedDates
+} from './domain.js';
 
 export const APP_ENV = import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'production';
 export const IS_DEV_ENV = APP_ENV !== 'production';
 export const USE_EMULATORS = String(import.meta.env.VITE_USE_EMULATORS || '').toLowerCase() === 'true';
+export const DEV_ADMIN_EMAIL = IS_DEV_ENV
+  ? String(import.meta.env.VITE_DEV_ADMIN_EMAIL || '').trim().toLowerCase()
+  : '';
+export const DEV_ADMIN_PASSWORD = IS_DEV_ENV
+  ? String(import.meta.env.VITE_DEV_ADMIN_PASSWORD || '')
+  : '';
+export const HAS_DEV_QUICK_ADMIN = Boolean(IS_DEV_ENV && DEV_ADMIN_EMAIL && DEV_ADMIN_PASSWORD);
 
 // Configuración de la app web cargada desde variables de entorno (.env.development / .env.production)
 export const firebaseConfig = {
@@ -48,7 +64,7 @@ export const firebaseConfig = {
 
 if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) {
   throw new Error(
-    `Faltan variables de entorno de Firebase para el entorno "${APP_ENV}". Revisá .env.${APP_ENV} o .env.example.`
+    `Faltan variables de entorno de configuración para el entorno "${APP_ENV}". Revisá .env.${APP_ENV} o .env.example.`
   );
 }
 
@@ -56,16 +72,37 @@ export const DATABASE_ID = import.meta.env.VITE_FIREBASE_DATABASE_ID || 'lic-fla
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, DATABASE_ID);
 
-if (
+const isLocalEmulator =
   USE_EMULATORS &&
   typeof window !== 'undefined' &&
-  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-) {
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+let dbInstance;
+if (isLocalEmulator) {
+  dbInstance = getFirestore(app, DATABASE_ID);
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  connectFirestoreEmulator(dbInstance, '127.0.0.1', 8080);
+} else {
+  try {
+    const localCache =
+      typeof indexedDB !== 'undefined'
+        ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+        : memoryLocalCache();
+    dbInstance = initializeFirestore(
+      app,
+      {
+        localCache,
+        experimentalAutoDetectLongPolling: true
+      },
+      DATABASE_ID
+    );
+  } catch {
+    dbInstance = getFirestore(app, DATABASE_ID);
+  }
 }
+
+export const db = dbInstance;
 
 const DNI_AUTH_DOMAIN = 'alumnos.licflavia.app';
 
@@ -85,8 +122,8 @@ export function isSyntheticDniEmail(email) {
   return typeof email === 'string' && email.endsWith(`@${DNI_AUTH_DOMAIN}`);
 }
 
-// Traducción amigable de errores de Firebase Auth / Firestore
-export function formatFirebaseError(err, fallback = 'Ocurrió un error al conectar con Firebase.') {
+// Traducción amigable de errores de autenticación y red
+export function formatFirebaseError(err, fallback = 'Ocurrió un error de conexión. Intenta nuevamente.') {
   const code = err?.code || err?.message || '';
   switch (code) {
     case 'DNI_NOT_FOUND':
@@ -148,6 +185,36 @@ export async function signInAccount(email, password) {
   return cred.user;
 }
 
+// Reconoce al usuario admin de desarrollo sin exigir ficha previa en /admins
+export function isDevQuickAdminUser(user) {
+  return Boolean(
+    HAS_DEV_QUICK_ADMIN &&
+    user?.email &&
+    user.email.trim().toLowerCase() === DEV_ADMIN_EMAIL
+  );
+}
+
+// Acceso directo a administración en un clic (solo entorno dev)
+export async function signInDevAdmin() {
+  if (!HAS_DEV_QUICK_ADMIN) {
+    throw new Error('DEV_QUICK_ADMIN_DISABLED');
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD);
+    return cred.user;
+  } catch (err) {
+    if (err?.code === 'auth/user-not-found' || err?.code === 'auth/invalid-credential') {
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD);
+        return cred.user;
+      } catch {
+        throw err;
+      }
+    }
+    throw err;
+  }
+}
+
 export async function resetAccountPassword(email) {
   await sendPasswordResetEmail(auth, email.trim().toLowerCase());
 }
@@ -170,16 +237,21 @@ export async function checkIsAdmin(uid) {
 // Normaliza objeto de reglas antes de guardar en /config/rules
 function sanitizeRulesForFirestore(rules) {
   const weekly = {};
+  const timeStartRe = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+  const timeEndRe = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
   for (const k of ['0', '1', '2', '3', '4', '5', '6']) {
     const src = rules.weekly?.[k] || rules.weekly?.[Number(k)] || { on: false, blocks: [] };
+    const cleanBlocks = (Array.isArray(src.blocks) ? src.blocks : [])
+      .map(b => ({ start: String(b?.start || ''), end: String(b?.end || '') }))
+      .filter(b => timeStartRe.test(b.start) && timeEndRe.test(b.end) && toM(b.start) < toM(b.end))
+      .sort((a, b) => toM(a.start) - toM(b.start))
+      .slice(0, MAX_WEEKLY_BLOCKS);
     weekly[k] = {
       on: Boolean(src.on),
-      blocks: (Array.isArray(src.blocks) ? src.blocks : []).map(b => ({
-        start: String(b.start),
-        end: String(b.end)
-      }))
+      blocks: cleanBlocks
     };
   }
+  const todayArg = parts(new Date(), ARG_TZ).date;
   return {
     duration: Math.round(Number(rules.duration)),
     buffer: Math.round(Number(rules.buffer)),
@@ -188,14 +260,39 @@ function sanitizeRulesForFirestore(rules) {
     defaultFixedCount: Math.round(Number(rules.defaultFixedCount)),
     allowStudentFixed: Boolean(rules.allowStudentFixed),
     whatsappNumber: String(rules.whatsappNumber || '').replace(/\D/g, ''),
-    blocked: (Array.isArray(rules.blocked) ? [...rules.blocked] : []).sort(),
+    blocked: purgePastBlockedDates(rules.blocked, todayArg, MAX_BLOCKED_DATES),
     weekly,
     updatedAt: serverTimestamp()
   };
 }
 
-export async function loadClinicRules() {
-  const snap = await getDoc(doc(db, 'config', 'rules'));
+function sortAppointmentsByStart(list) {
+  return list.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+}
+
+function sortStudentsByName(list) {
+  return list.sort((a, b) =>
+    `${a.lastName || ''} ${a.firstName || ''}`.localeCompare(`${b.lastName || ''} ${b.firstName || ''}`, 'es')
+  );
+}
+
+async function getFreshDoc(ref) {
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
+}
+
+async function getFreshDocs(q) {
+  try {
+    return await getDocsFromServer(q);
+  } catch {
+    return await getDocs(q);
+  }
+}
+
+function normalizeClinicRulesDoc(snap) {
   if (!snap.exists()) return null;
   const data = snap.data();
   const weekly = {};
@@ -217,6 +314,27 @@ export async function loadClinicRules() {
     blocked: Array.isArray(data.blocked) ? [...data.blocked] : [],
     weekly
   };
+}
+
+export async function loadClinicRules(forceServer = false) {
+  const ref = doc(db, 'config', 'rules');
+  const snap = forceServer ? await getFreshDoc(ref) : await getDoc(ref);
+  return normalizeClinicRulesDoc(snap);
+}
+
+export function subscribeClinicRules(onData, onError) {
+  return onSnapshot(
+    doc(db, 'config', 'rules'),
+    (snap) => {
+      onData?.(normalizeClinicRulesDoc(snap), {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites
+      });
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
 }
 
 export async function saveClinicRules(rules) {
@@ -300,97 +418,137 @@ export async function registerStudentAccount({
   }
 }
 
-// Carga de datos para un alumno usando Firestore Enterprise Pipelines
+// Suscripción en tiempo real para el espacio de un alumno
+export function subscribeStudentWorkspace(uid, { onProfile, onAppointments, onBusySlots, onError } = {}) {
+  const cutoffIso = new Date(Date.now() - 3600000).toISOString();
+  const unsubs = [
+    onSnapshot(
+      doc(db, 'students', uid),
+      (snap) => {
+        const student = snap.exists() ? { id: snap.id, notes: '', ...snap.data() } : null;
+        onProfile?.(student, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    ),
+    onSnapshot(
+      query(collection(db, 'appointments'), where('studentId', '==', uid), orderBy('start', 'asc')),
+      (snap) => {
+        const appts = sortAppointmentsByStart(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        onAppointments?.(appts, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    ),
+    onSnapshot(
+      query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso)),
+      (snap) => {
+        const slots = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        onBusySlots?.(slots, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    )
+  ];
+  return () => {
+    for (const unsub of unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Ignorar errores al cerrar listeners
+      }
+    }
+  };
+}
+
+// Suscripción en tiempo real para el panel de administración
+export function subscribeAdminWorkspace({ onStudents, onStudentNotes, onAppointments, onError } = {}) {
+  const unsubs = [
+    onSnapshot(
+      collection(db, 'students'),
+      (snap) => {
+        const students = sortStudentsByName(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        onStudents?.(students, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    ),
+    onSnapshot(
+      collection(db, 'studentNotes'),
+      (snap) => {
+        const notesMap = new Map(snap.docs.map(d => [d.id, d.data().notes || '']));
+        onStudentNotes?.(notesMap, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    ),
+    onSnapshot(
+      collection(db, 'appointments'),
+      (snap) => {
+        const appts = sortAppointmentsByStart(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        const busySlots = appts
+          .filter(a => a.status === 'Confirmado')
+          .map(a => ({ id: a.id, start: a.start, end: a.end, status: a.status, ownerUid: a.studentId }));
+        onAppointments?.(appts, busySlots, {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites
+        });
+      },
+      (err) => onError?.(err)
+    )
+  ];
+  return () => {
+    for (const unsub of unsubs) {
+      try {
+        unsub();
+      } catch {
+        // Ignorar errores al cerrar listeners
+      }
+    }
+  };
+}
+
+// Carga directa de datos frescos para un alumno (usada en actualización manual)
 export async function loadStudentWorkspace(uid) {
-  const profileSnap = await getDoc(doc(db, 'students', uid));
+  const cutoffIso = new Date(Date.now() - 3600000).toISOString();
+  const [profileSnap, apptsSnap, slotsSnap] = await Promise.all([
+    getFreshDoc(doc(db, 'students', uid)),
+    getFreshDocs(query(collection(db, 'appointments'), where('studentId', '==', uid), orderBy('start', 'asc'))),
+    getFreshDocs(query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso)))
+  ]);
+
   const student = profileSnap.exists()
     ? { id: profileSnap.id, notes: '', ...profileSnap.data() }
     : null;
-
-  let appts = [];
-  let busySlots = [];
-
-  try {
-    const [apptsSnap, slotsSnap] = await Promise.all([
-      execute(
-        db.pipeline()
-          .collection('appointments')
-          .where(field('studentId').equal(uid))
-          .sort(ascending('start'))
-      ),
-      execute(
-        db.pipeline()
-          .collection('bookedSlots')
-          .where(field('status').equal('Confirmado'))
-      )
-    ]);
-
-    appts = apptsSnap.results.map(r => ({ id: r.id, ...r.data() }));
-    busySlots = slotsSnap.results.map(r => ({ id: r.id, ...r.data() }));
-  } catch {
-    // Fallback a consultas estándar si las reglas o índices requieren consulta directa
-    const [apptsSnap, slotsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'appointments'), where('studentId', '==', uid), orderBy('start', 'asc'))),
-      getDocs(query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado')))
-    ]);
-    appts = apptsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    busySlots = slotsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-  }
+  const appts = sortAppointmentsByStart(apptsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+  const busySlots = slotsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
   return { student, appts, busySlots };
 }
 
-// Carga de datos para administración usando Enterprise Pipelines (incluye join con studentNotes)
+// Carga directa de datos frescos para administración (usada en actualización manual)
 export async function loadAdminWorkspace() {
-  let students = [];
-  let appts = [];
+  const [studentsSnap, notesSnap, apptsSnap] = await Promise.all([
+    getFreshDocs(collection(db, 'students')),
+    getFreshDocs(collection(db, 'studentNotes')),
+    getFreshDocs(collection(db, 'appointments'))
+  ]);
 
-  try {
-    const studentsPipeline = db.pipeline()
-      .collection('students')
-      .define(field('uid').as('student_uid'))
-      .addFields(
-        db.pipeline()
-          .collection('studentNotes')
-          .where(field('__name__').documentId().equal(variable('student_uid')))
-          .select(field('notes'))
-          .toScalarExpression()
-          .as('privateNotes')
-      )
-      .sort(ascending('lastName'), ascending('firstName'));
-
-    const apptsPipeline = db.pipeline()
-      .collection('appointments')
-      .sort(ascending('start'));
-
-    const [studentsSnap, apptsSnap] = await Promise.all([
-      execute(studentsPipeline),
-      execute(apptsPipeline)
-    ]);
-
-    students = studentsSnap.results.map(r => {
-      const data = r.data();
-      const notesVal = typeof data.privateNotes === 'string'
-        ? data.privateNotes
-        : (data.privateNotes?.notes || '');
-      const { privateNotes, ...rest } = data;
-      return { id: r.id || rest.uid, ...rest, notes: notesVal };
-    });
-
-    appts = apptsSnap.results.map(r => ({ id: r.id, ...r.data() }));
-  } catch {
-    const [studentsSnap, notesSnap, apptsSnap] = await Promise.all([
-      getDocs(collection(db, 'students')),
-      getDocs(collection(db, 'studentNotes')),
-      getDocs(query(collection(db, 'appointments'), orderBy('start', 'asc')))
-    ]);
-    const notesMap = new Map(notesSnap.docs.map(d => [d.id, d.data().notes || '']));
-    students = studentsSnap.docs
-      .map(d => ({ id: d.id, ...d.data(), notes: notesMap.get(d.id) || '' }))
-      .sort((a, b) => `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'es'));
-    appts = apptsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-  }
-
+  const notesMap = new Map(notesSnap.docs.map(d => [d.id, d.data().notes || '']));
+  const students = sortStudentsByName(
+    studentsSnap.docs.map(d => ({ id: d.id, ...d.data(), notes: notesMap.get(d.id) || '' }))
+  );
+  const appts = sortAppointmentsByStart(apptsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
   const busySlots = appts
     .filter(a => a.status === 'Confirmado')
     .map(a => ({ id: a.id, start: a.start, end: a.end, status: a.status, ownerUid: a.studentId }));
@@ -398,19 +556,23 @@ export async function loadAdminWorkspace() {
   return { students, appts, busySlots };
 }
 
-// Consulta fresca de horarios ocupados antes de confirmar o reprogramar un turno
+// Consulta fresca al servidor de horarios ocupados futuros antes de confirmar o reprogramar un turno
 export async function fetchActiveBusySlots() {
-  try {
-    const snap = await execute(
-      db.pipeline()
-        .collection('bookedSlots')
-        .where(field('status').equal('Confirmado'))
-    );
-    return snap.results.map(r => ({ id: r.id, ...r.data() }));
-  } catch {
-    const snap = await getDocs(query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado')));
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  }
+  const cutoffIso = new Date(Date.now() - 3600000).toISOString();
+  const snap = await getFreshDocs(
+    query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso))
+  );
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+// Consulta fresca al servidor de turnos futuros activos para administración (antes de guardar cambios de reglas)
+export async function fetchFutureActiveAppointments() {
+  const nowIso = new Date().toISOString();
+  const snap = await getFreshDocs(
+    query(collection(db, 'appointments'), where('end', '>', nowIso), orderBy('end', 'asc'))
+  );
+  const list = sortAppointmentsByStart(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  return list.filter(a => a.status !== 'Cancelado' && a.status !== 'Asistió');
 }
 
 export async function updateStudentProfileDoc(uid, { email, residenceTz }) {

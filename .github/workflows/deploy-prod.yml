@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build_and_deploy_prod:
-    name: Build y Deploy a Hosting Prod
+    name: Build y Deploy a Prod (Hosting + Firestore)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout del repositorio
@@ -30,8 +30,19 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Ejecutar pruebas automatizadas
+        run: npm test
+
       - name: Compilar entorno productivo
         run: npm run build:prod
+
+      - name: Desplegar reglas e índices de Firestore (prod)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_LIC_FLAVIA_ONLINE }}
+        run: |
+          printf '%s' "$FIREBASE_SA" > "$RUNNER_TEMP/firebase-sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json" \
+            npx -y firebase-tools@latest deploy --only firestore --project lic-flavia-online --non-interactive
 
       - name: Desplegar a Firebase Hosting (prod)
         uses: FirebaseExtended/action-hosting-deploy@v0

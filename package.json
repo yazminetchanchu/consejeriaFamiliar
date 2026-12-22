@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "test": "node --test tests/*.test.js",
     "dev": "vite --mode development",
     "dev:prod": "vite --mode production",
     "build": "vite build --mode production",
@@ -13,12 +14,20 @@
     "preview:dev": "vite preview --mode development",
     "preview:prod": "vite preview --mode production",
     "deploy": "npm run deploy:prod",
-    "deploy:dev": "npm run build:dev && npx -y firebase-tools@latest deploy --only hosting:dev",
-    "deploy:prod": "npm run build:prod && npx -y firebase-tools@latest deploy --only hosting:prod",
-    "deploy:rules": "npx -y firebase-tools@latest deploy --only firestore",
-    "emulators": "npx -y firebase-tools@latest emulators:start"
+    "deploy:dev": "npm run build:dev && npx -y firebase-tools@latest deploy --only hosting:dev --project dev",
+    "deploy:prod": "npm run build:prod && npx -y firebase-tools@latest deploy --only hosting:prod --project prod",
+    "deploy:rules": "npm run deploy:rules:dev && npm run deploy:rules:prod",
+    "deploy:rules:dev": "npx -y firebase-tools@latest deploy --only firestore --config firebase.dev.json --project dev",
+    "deploy:rules:prod": "npx -y firebase-tools@latest deploy --only firestore --project prod",
+    "deploy:auth:dev": "npx -y firebase-tools@latest deploy --only auth --config firebase.dev.json --project dev",
+    "deploy:auth:prod": "npx -y firebase-tools@latest deploy --only auth --project prod",
+    "deploy:all:dev": "npm run build:dev && npx -y firebase-tools@latest deploy --only hosting:dev,firestore,auth --config firebase.dev.json --project dev",
+    "deploy:all:prod": "npm run build:prod && npx -y firebase-tools@latest deploy --only hosting:prod,firestore,auth --project prod",
+    "emulators": "npx -y firebase-tools@latest emulators:start --config firebase.dev.json --project dev"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
     "vite": "^6.2.0"
   },
   "dependencies": {

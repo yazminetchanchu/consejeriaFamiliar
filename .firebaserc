@@ -1,17 +1,21 @@
 {
   "projects": {
-    "default": "lic-flavia-online",
-    "prod": "lic-flavia-online",
-    "dev": "lic-flavia-online"
+    "default": "lic-flavia-online-dev",
+    "dev": "lic-flavia-online-dev",
+    "prod": "lic-flavia-online"
   },
   "targets": {
     "lic-flavia-online": {
       "hosting": {
         "prod": [
           "consejeriafamiliar-online"
-        ],
+        ]
+      }
+    },
+    "lic-flavia-online-dev": {
+      "hosting": {
         "dev": [
-          "consejeriafamiliar-online-dev"
+          "lic-flavia-online-dev"
         ]
       }
     }
