@@ -75,6 +75,9 @@ test('Objetivo 5: Accesibilidad, SEO/Open Graph y puertas de test en CI/CD', () 
   assert.match(html, /property="og:title"/);
   assert.match(html, /id="modal"[^>]*role="dialog"[^>]*aria-modal="true"/);
   assert.match(html, /id="toast"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.match(html, /<link[^>]*rel="stylesheet"[^>]*href="\/src\/styles\.css"/);
+  assert.match(html, /id="wa-float-btn"[^>]*\bhidden\b/);
+  assert.match(html, /id="wa-float-btn"[\s\S]*?<svg[^>]*width="20"[^>]*height="20"/);
 
   for (const wf of ['deploy-dev.yml', 'deploy-prod.yml', 'pr-preview.yml']) {
     const content = fs.readFileSync(path.join(rootDir, '.github', 'workflows', wf), 'utf8');

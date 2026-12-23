@@ -1,5 +1,3 @@
-import './styles.css';
-
 import {
   ARG_TZ,
   DEFAULT_WHATSAPP,
@@ -212,6 +210,7 @@ function syncWhatsAppFloat() {
   const el = document.getElementById('wa-float-btn');
   if (!el) return;
   const hide = shouldHideWhatsAppFloat();
+  el.hidden = hide;
   el.classList.toggle('hidden', hide);
   el.classList.toggle('flex', !hide);
   el.setAttribute('aria-hidden', hide ? 'true' : 'false');
@@ -423,6 +422,7 @@ const toast = (m, type = 'success') => {
   const e = document.getElementById('toast');
   const dot = document.getElementById('toast-dot');
   document.getElementById('toast-msg').textContent = m;
+  e.hidden = false;
   e.classList.remove('hidden', 'bg-[#2E1A47]', 'bg-[#4E1E24]', 'border-[#9B6BCE]/30', 'border-[#E26D5A]/60');
   dot.classList.remove('bg-[#68B684]', 'bg-[#F27E6B]', 'bg-[#C4A1E8]');
   if (type === 'error') {
@@ -436,7 +436,7 @@ const toast = (m, type = 'success') => {
     dot.classList.add('bg-[#68B684]');
   }
   clearTimeout(window._t);
-  window._t = setTimeout(() => { e.classList.add('hidden'); e.classList.remove('flex'); }, type === 'error' ? 4800 : 3600);
+  window._t = setTimeout(() => { e.hidden = true; e.classList.add('hidden'); e.classList.remove('flex'); }, type === 'error' ? 4800 : 3600);
 };
 
 let _confirmCb = null;
@@ -481,13 +481,16 @@ const openModal = (h, modalMeta = null) => {
   box.innerHTML = handle + h;
   if (isSameModal && prevScroll > 0) box.scrollTop = prevScroll;
 
+  m.hidden = false;
   m.classList.remove('hidden'); m.classList.add('flex');
   document.body.style.overflow = 'hidden';
 };
 const closeModal = () => {
   _activeModal = { type: null, id: null };
-  document.getElementById('modal').classList.add('hidden');
-  document.getElementById('modal').classList.remove('flex');
+  const m = document.getElementById('modal');
+  m.hidden = true;
+  m.classList.add('hidden');
+  m.classList.remove('flex');
   document.body.style.overflow = '';
   if (_pendingRulesImpact) {
     _pendingRulesImpact = null;
@@ -2337,8 +2340,8 @@ function render(options = {}) {
 
     if (state.loading) {
       document.getElementById('app').innerHTML = `
-        <div class="min-h-screen flex flex-col items-center justify-center px-4 text-center">
-          <div class="w-10 h-10 rounded-full monogram flex items-center justify-center serif text-lg font-medium mb-3">F</div>
+        <div class="min-h-screen flex flex-col items-center justify-center px-4 text-center animate-in">
+          <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="112" height="112" class="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-contain mb-4 drop-shadow-[0_4px_14px_rgba(46,26,71,0.08)]" />
           <p class="serif text-xl text-[#2E1A47]">Cargando tu espacio...</p>
           <p class="text-xs text-muted mt-1">Preparando tu agenda</p>
         </div>`;
@@ -2354,7 +2357,7 @@ function render(options = {}) {
       document.getElementById('app').innerHTML = `
         <div class="min-h-screen flex items-center justify-center px-4">
           <div class="max-w-md w-full surface rounded-3xl p-7 text-center">
-            <div class="w-10 h-10 rounded-full monogram flex items-center justify-center serif text-lg font-medium mx-auto">F</div>
+            <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="80" height="80" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-contain mx-auto drop-shadow-[0_2px_8px_rgba(46,26,71,0.06)]" />
             <h2 class="serif text-2xl text-[#2E1A47] mt-4">Cuenta sin ficha asignada</h2>
             <p class="text-xs text-secondary mt-2 leading-relaxed">
               Iniciaste sesión con ${label}, pero esta cuenta aún no tiene un perfil asignado. Contacta a la Lic. Flavia si necesitas asistencia.
@@ -2400,9 +2403,9 @@ function renderLanding() {
 
   document.getElementById('app').innerHTML = `
     <header class="bg-[#FCF9FB]/85 backdrop-blur-md border-b border-hairline sticky top-0 z-30">
-      <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+      <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-8 h-8 rounded-full monogram flex items-center justify-center serif text-base font-medium shrink-0">F</div>
+          <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="48" height="48" class="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(46,26,71,0.06)]" />
           <div class="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-2.5">
             <span class="serif text-lg sm:text-xl leading-tight text-[#2E1A47]">Lic. Flavia</span>
             <span class="text-[11px] sm:text-xs text-muted truncate">Lic. en Consejería Familiar · Online</span>
@@ -2424,7 +2427,7 @@ function renderLanding() {
             Un espacio de escucha <em class="italic text-[#6D3B9E]">sereno</em> y cercano, en el país que estés.
           </h1>
           <p class="text-secondary mt-4 sm:mt-5 leading-relaxed text-sm sm:text-[15px] max-w-xl">
-            Soy <strong class="text-[#2E1A47] font-medium">Flavia</strong>, licenciada en consejería familiar especializada en acompañamiento online para personas, parejas y familias. Coordina sesiones sueltas o un espacio fijo semanal adaptado automáticamente a tu hora local.
+            <strong class="text-[#2E1A47] font-medium">Flavia Intorre</strong> — Licenciada en Terapia Familiar y Consejería, especialista en neuropsicoeducación, reprogramación de traumas e inteligencia emocional. Acompaño procesos individuales, de pareja y familias desde la terapia familiar sistémica, integrando una mirada espiritual arraigada en principios bíblicos y de gracia para restaurar vínculos, resignificar historias y construir cambios sostenibles.
           </p>
 
           <div class="grid grid-cols-2 gap-2.5 mt-6 lg:hidden">
@@ -2436,17 +2439,17 @@ function renderLanding() {
         <!-- Fotografías serenas -->
         <div class="grid grid-cols-2 gap-3.5 sm:gap-5">
           <figure class="group">
-            <div class="aspect-[4/3] rounded-2xl overflow-hidden bg-[#F4EEF9] border border-hairline">
-              <img src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=640&q=75" srcset="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=400&q=75 400w, https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=800&q=75 800w" sizes="(max-width: 640px) 46vw, 340px" width="800" height="600" decoding="async" fetchpriority="high" onerror="this.style.display='none'" alt="Lic. Flavia" class="w-full h-full object-cover transition duration-700 group-hover:scale-[1.02]" />
+            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#F4EEF9] border border-hairline">
+              <img src="/images/flavia-1.jpg" width="900" height="1192" decoding="async" fetchpriority="high" alt="Lic. Flavia Intorre en consulta online" class="w-full h-full object-cover object-[50%_60%] transition duration-700 group-hover:scale-[1.02]" />
             </div>
             <figcaption class="mt-2.5 px-0.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
-              <span class="text-xs font-medium text-[#2E1A47]">Lic. Flavia</span>
+              <span class="text-xs font-medium text-[#2E1A47]">Lic. Flavia Intorre</span>
               <span class="text-[11px] text-muted">Consejería familiar online</span>
             </figcaption>
           </figure>
           <figure class="group">
-            <div class="aspect-[4/3] rounded-2xl overflow-hidden bg-[#FFF3EF] border border-hairline">
-              <img src="https://images.unsplash.com/photo-1518134401586-70feb7eea215?auto=format&fit=crop&w=640&q=75" srcset="https://images.unsplash.com/photo-1518134401586-70feb7eea215?auto=format&fit=crop&w=400&q=75 400w, https://images.unsplash.com/photo-1518134401586-70feb7eea215?auto=format&fit=crop&w=800&q=75 800w" sizes="(max-width: 640px) 46vw, 340px" width="800" height="600" decoding="async" fetchpriority="high" onerror="this.style.display='none'" alt="Espacio de consejería familiar" class="w-full h-full object-cover transition duration-700 group-hover:scale-[1.02]" />
+            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#FFF3EF] border border-hairline">
+              <img src="/images/flavia-2.jpg" width="900" height="1194" decoding="async" fetchpriority="high" alt="Espacio de acompañamiento online de Flavia Intorre" class="w-full h-full object-cover object-[50%_25%] transition duration-700 group-hover:scale-[1.02]" />
             </div>
             <figcaption class="mt-2.5 px-0.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
               <span class="text-xs font-medium text-[#2E1A47]">Fijas o sueltas</span>
