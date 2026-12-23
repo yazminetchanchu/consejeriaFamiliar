@@ -22,6 +22,7 @@ rules_version = '2';
 //   - allowStudentFixed: bool (required) - whether students may book fixed series
 //   - whatsappNumber: string (required, 8..15 digits) - clinic WhatsApp number
 //   - blocked: list (required, max 60 YYYY-MM-DD strings) - blocked clinic dates
+//   - countries: list (optional, 1..60 maps { name: string 2..60, tz: IANA string 3..64 }) - available countries/timezones
 //   - weekly: map (required, keys "0".."6" -> { on: bool, blocks: list <= 8 })
 //   - updatedAt: timestamp or ISO string (optional, 20..35 chars if string)
 //
@@ -203,6 +204,60 @@ service cloud.firestore {
       );
     }
 
+    // Validate a single country/timezone entry inside config.rules.countries.
+    // Accessing entry.name/entry.tz rejects missing keys; entry.size() == 2 rejects extraneous keys.
+    function isValidCountryEntry(entry) {
+      let name = entry.name;
+      let tz = entry.tz;
+      return entry is map &&
+             entry.size() == 2 &&
+             name is string &&
+             name.size() >= 2 &&
+             name.size() <= 60 &&
+             tz is string &&
+             tz.size() >= 3 &&
+             tz.size() <= 64 &&
+             tz.matches('^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+){1,2}$');
+    }
+
+    // Validate a chunk of 1..10 country entries
+    function isValidCountriesChunk10(chunk) {
+      let n = chunk.size();
+      return n == 10
+        ? (isValidCountryEntry(chunk[0]) &&
+           isValidCountryEntry(chunk[1]) &&
+           isValidCountryEntry(chunk[2]) &&
+           isValidCountryEntry(chunk[3]) &&
+           isValidCountryEntry(chunk[4]) &&
+           isValidCountryEntry(chunk[5]) &&
+           isValidCountryEntry(chunk[6]) &&
+           isValidCountryEntry(chunk[7]) &&
+           isValidCountryEntry(chunk[8]) &&
+           isValidCountryEntry(chunk[9]))
+        : (isValidCountryEntry(chunk[0]) &&
+           (n <= 1 || isValidCountryEntry(chunk[1])) &&
+           (n <= 2 || isValidCountryEntry(chunk[2])) &&
+           (n <= 3 || isValidCountryEntry(chunk[3])) &&
+           (n <= 4 || isValidCountryEntry(chunk[4])) &&
+           (n <= 5 || isValidCountryEntry(chunk[5])) &&
+           (n <= 6 || isValidCountryEntry(chunk[6])) &&
+           (n <= 7 || isValidCountryEntry(chunk[7])) &&
+           (n <= 8 || isValidCountryEntry(chunk[8])));
+    }
+
+    // Validate 1..60 country entries (every element 0..59)
+    function isValidCountriesList(list) {
+      let n = list.size();
+      return n >= 1 &&
+             n <= 60 &&
+             isValidCountriesChunk10(list[0 : (n < 10 ? n : 10)]) &&
+             (n <= 10 || isValidCountriesChunk10(list[10 : (n < 20 ? n : 20)])) &&
+             (n <= 20 || isValidCountriesChunk10(list[20 : (n < 30 ? n : 30)])) &&
+             (n <= 30 || isValidCountriesChunk10(list[30 : (n < 40 ? n : 40)])) &&
+             (n <= 40 || isValidCountriesChunk10(list[40 : (n < 50 ? n : 50)])) &&
+             (n <= 50 || isValidCountriesChunk10(list[50 : n]));
+    }
+
     // Validate a single HH:MM time block inside weekly schedule.
     // Accessing block.start/block.end rejects missing keys; block.size() == 2 rejects extraneous keys.
     function isValidTimeBlock(block) {
@@ -280,7 +335,7 @@ service cloud.firestore {
              hasOnlyAllowedFields(data, [
                'duration', 'buffer', 'minHours', 'maxDays',
                'defaultFixedCount', 'allowStudentFixed',
-               'whatsappNumber', 'blocked', 'weekly', 'updatedAt'
+               'whatsappNumber', 'blocked', 'countries', 'weekly', 'updatedAt'
              ]) &&
              data.duration is int && data.duration >= 15 && data.duration <= 180 &&
              data.buffer is int && data.buffer >= 0 && data.buffer <= 60 &&
@@ -290,6 +345,7 @@ service cloud.firestore {
              data.allowStudentFixed is bool &&
              data.whatsappNumber is string && data.whatsappNumber.matches('^[0-9]{8,15}$') &&
              data.blocked is list && isValidBlockedList(data.blocked) &&
+             (!('countries' in data) || (data.countries is list && isValidCountriesList(data.countries))) &&
              isValidWeekly(data.weekly) &&
              isValidOptionalTimestampOrIso(data, 'updatedAt');
     }

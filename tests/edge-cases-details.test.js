@@ -5,6 +5,14 @@ import {
   DEFAULT_WHATSAPP,
   MAX_WEEKLY_BLOCKS,
   MAX_BLOCKED_DATES,
+  MAX_COUNTRIES,
+  COUNTRIES,
+  COUNTRY_CATALOG,
+  normalizeCountryKey,
+  isValidIanaTz,
+  normalizeCountriesList,
+  addCountryToList,
+  removeCountryFromList,
   defaultRules,
   toUtc,
   parts,
@@ -426,7 +434,79 @@ test('Detalles de firebase.js: sanitizeRulesForFirestore y formatFirebaseError c
     });
     const sanitizedCap = fb.__fbTest.sanitizeRulesForFirestore({ ...defaultRules(), blocked: manyBlocked });
     assert.equal(sanitizedCap.blocked.length, MAX_BLOCKED_DATES);
+
+    // sanitizeRulesForFirestore deduplica países por nombre normalizado y zona horaria
+    const sanitizedCountries = fb.__fbTest.sanitizeRulesForFirestore({
+      ...defaultRules(),
+      countries: [
+        { name: 'Argentina', tz: ARG_TZ },
+        { name: 'argentina', tz: 'America/Cordoba' }, // duplicado por nombre
+        { name: 'España', tz: 'Europe/Madrid' },
+        { name: 'ESPANA', tz: 'Atlantic/Canary' }, // duplicado sin tilde
+        { name: 'Andorra', tz: 'Europe/Madrid' }, // duplicado por tz
+        { name: 'Italia', tz: 'Europe/Rome' },
+        { name: 'Invalido', tz: 'Fake/Zone' } // tz inválida
+      ]
+    });
+    assert.deepEqual(sanitizedCountries.countries, [
+      { name: 'Argentina', tz: ARG_TZ },
+      { name: 'España', tz: 'Europe/Madrid' },
+      { name: 'Italia', tz: 'Europe/Rome' }
+    ]);
   } finally {
     cleanup();
   }
+});
+
+test('Países: lugares solo por país, catálogo válido y sin duplicados', () => {
+  // Lista por defecto solo contiene países (sin sufijo " - Ciudad") y sin duplicados
+  const seenNames = new Set();
+  const seenTzs = new Set();
+  for (const c of COUNTRIES) {
+    assert.ok(!c.name.includes(' - '), `No debe incluir ciudad: ${c.name}`);
+    assert.equal(c.short, c.name);
+    assert.ok(isValidIanaTz(c.tz), `Zona horaria inválida: ${c.tz}`);
+    const nk = normalizeCountryKey(c.name);
+    assert.ok(!seenNames.has(nk), `País duplicado por defecto: ${c.name}`);
+    assert.ok(!seenTzs.has(c.tz.toLowerCase()), `TZ duplicada por defecto: ${c.tz}`);
+    seenNames.add(nk);
+    seenTzs.add(c.tz.toLowerCase());
+  }
+
+  // Todo el catálogo maestro tiene nombres únicos y zonas IANA válidas
+  const catNames = new Set();
+  const catTzs = new Set();
+  for (const c of COUNTRY_CATALOG) {
+    assert.ok(isValidIanaTz(c.tz), `TZ inválida en catálogo: ${c.name} -> ${c.tz}`);
+    const nk = normalizeCountryKey(c.name);
+    assert.ok(!catNames.has(nk), `País duplicado en catálogo: ${c.name}`);
+    assert.ok(!catTzs.has(c.tz.toLowerCase()), `TZ duplicada en catálogo: ${c.tz}`);
+    catNames.add(nk);
+    catTzs.add(c.tz.toLowerCase());
+  }
+
+  // Alta y baja con prevención de duplicados
+  const added = addCountryToList(COUNTRIES, { name: 'Italia', tz: 'Europe/Rome' });
+  assert.equal(added.ok, true);
+  assert.equal(meta('Europe/Rome', added.countries).short, 'Italia');
+
+  const dupName = addCountryToList(added.countries, { name: '  espana ', tz: 'Atlantic/Canary' });
+  assert.equal(dupName.ok, false);
+  assert.equal(dupName.duplicate?.reason, 'name');
+
+  const dupTz = addCountryToList(added.countries, { name: 'San Marino', tz: 'Europe/Rome' });
+  assert.equal(dupTz.ok, false);
+  assert.equal(dupTz.duplicate?.reason, 'tz');
+
+  // Argentina no se puede eliminar; Italia sí
+  assert.equal(removeCountryFromList(added.countries, ARG_TZ).ok, false);
+  const removed = removeCountryFromList(added.countries, 'Europe/Rome');
+  assert.equal(removed.ok, true);
+  assert.ok(!removed.countries.some((c) => c.tz === 'Europe/Rome'));
+
+  // normalizeCountriesList siempre conserva Argentina aunque falte
+  const onlySpain = normalizeCountriesList([{ name: 'España', tz: 'Europe/Madrid' }]);
+  assert.equal(onlySpain[0].tz, ARG_TZ);
+  assert.equal(onlySpain[1].tz, 'Europe/Madrid');
+  assert.ok(onlySpain.length <= MAX_COUNTRIES);
 });

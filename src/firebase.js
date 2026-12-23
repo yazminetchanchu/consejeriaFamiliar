@@ -36,9 +36,11 @@ import {
   ARG_TZ,
   MAX_WEEKLY_BLOCKS,
   MAX_BLOCKED_DATES,
+  MAX_COUNTRIES,
   parts,
   toM,
-  purgePastBlockedDates
+  purgePastBlockedDates,
+  normalizeCountriesList
 } from './domain.js';
 
 export const APP_ENV = import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'production';
@@ -252,6 +254,10 @@ function sanitizeRulesForFirestore(rules) {
     };
   }
   const todayArg = parts(new Date(), ARG_TZ).date;
+  const countries = normalizeCountriesList(rules.countries, MAX_COUNTRIES).map((c) => ({
+    name: c.name,
+    tz: c.tz
+  }));
   return {
     duration: Math.round(Number(rules.duration)),
     buffer: Math.round(Number(rules.buffer)),
@@ -261,6 +267,7 @@ function sanitizeRulesForFirestore(rules) {
     allowStudentFixed: Boolean(rules.allowStudentFixed),
     whatsappNumber: String(rules.whatsappNumber || '').replace(/\D/g, ''),
     blocked: purgePastBlockedDates(rules.blocked, todayArg, MAX_BLOCKED_DATES),
+    countries,
     weekly,
     updatedAt: serverTimestamp()
   };
@@ -312,6 +319,7 @@ function normalizeClinicRulesDoc(snap) {
     allowStudentFixed: Boolean(data.allowStudentFixed),
     whatsappNumber: String(data.whatsappNumber || '5491100000000'),
     blocked: Array.isArray(data.blocked) ? [...data.blocked] : [],
+    countries: normalizeCountriesList(data.countries, MAX_COUNTRIES),
     weekly
   };
 }

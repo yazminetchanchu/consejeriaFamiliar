@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ARG_TZ,
+  defaultRules,
   toUtc,
   normalizeDni,
   isValidDni,
@@ -18,6 +19,7 @@ import {
   computeAdminSummary,
   buildDailyAgendaSummaryText
 } from '../src/domain.js';
+import { createMockFirebaseEngine, loadFirebaseModule, loadAppModule } from './helpers/runtime-harness.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -129,4 +131,130 @@ test('Objetivo 4: Confirmar turno abre WhatsApp automáticamente con pre-apertur
   // Redirección limpia de la pestaña preparada y fallback al modal solo si el navegador bloquea la apertura
   assert.match(appSrc, /preOpenedWindow\.location\.replace\(waUrl\);/);
   assert.match(appSrc, /openWhatsAppReminderModal\(a,\s*\{\s*blockedAutoOpen:\s*true\s*\}\);/);
+});
+
+test('Navegación mobile: panel fijo inferior con las 3 secciones para alumno y administración', async () => {
+  const futureStart = new Date(Date.now() + 48 * 3600000).toISOString();
+  const futureEnd = new Date(Date.now() + 48 * 3600000 + 50 * 60000).toISOString();
+
+  const engine = createMockFirebaseEngine({
+    initialData: {
+      config: { rules: defaultRules() },
+      admins: { adm_1: { role: 'admin' } },
+      students: {
+        stu_1: {
+          firstName: 'Lucía',
+          lastName: 'Gómez',
+          dni: '33111222',
+          birthDate: '1992-04-10',
+          email: 'lucia@mail.com',
+          residenceTz: 'Europe/Madrid',
+          processStatus: 'Activo'
+        }
+      },
+      appointments: {
+        a_1: {
+          studentId: 'stu_1',
+          start: futureStart,
+          end: futureEnd,
+          tz: 'Europe/Madrid',
+          status: 'Confirmado',
+          modality: 'suelta',
+          recurrence: null,
+          seriesId: null,
+          isLastSession: false,
+          note: 'Sesión online'
+        }
+      },
+      bookedSlots: {
+        a_1: { start: futureStart, end: futureEnd, status: 'Confirmado', ownerUid: 'stu_1' }
+      }
+    }
+  });
+
+  const fb = await loadFirebaseModule({ engine });
+  const h = await loadAppModule({ backend: fb.mod, manualRaf: true });
+
+  try {
+    // Portada: sin panel fijo inferior
+    assert.equal(h.document.body.classList.contains('has-mobile-nav'), false);
+    assert.doesNotMatch(h.appEl.innerHTML, /id="mobile-bottom-nav"/);
+
+    // Sesión alumno: panel fijo inferior fuera de <main> con Reservar, Mis turnos y Mi perfil
+    await h.app.hydrateSessionForUser({ uid: 'stu_1', email: 'dni.33111222@alumnos.licflavia.app' });
+    let html = h.appEl.innerHTML;
+    assert.equal(h.document.body.classList.contains('has-mobile-nav'), true);
+    assert.match(html, /<\/main>\s*<nav id="mobile-bottom-nav"[^>]*class="[^"]*sm:hidden[^"]*fixed bottom-0 inset-x-0/);
+    assert.match(html, /class="hidden sm:grid grid-cols-3/);
+    const stuBottomNav = html.slice(html.indexOf('id="mobile-bottom-nav"'));
+    assert.match(stuBottomNav, /setStudentTab\('book'\)[\s\S]*Reservar/);
+    assert.match(stuBottomNav, /setStudentTab\('my'\)[\s\S]*Mis turnos/);
+    assert.match(stuBottomNav, /setStudentTab\('profile'\)[\s\S]*Mi perfil/);
+
+    // Navegar desde comprobante de reserva usando las secciones limpia receipt
+    h.app.state.receipt = h.app.state.appts[0];
+    h.app.setStudentTab('my');
+    assert.equal(h.app.state.receipt, null);
+    assert.equal(h.app.state.studentTab, 'my');
+
+    // Sesión administración: panel fijo inferior fuera de <main> con Agenda, Alumnos y Horarios
+    await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'flavia@mail.com' });
+    html = h.appEl.innerHTML;
+    assert.equal(h.document.body.classList.contains('has-mobile-nav'), true);
+    assert.match(html, /<\/main>\s*<nav id="mobile-bottom-nav"[^>]*class="[^"]*sm:hidden[^"]*fixed bottom-0 inset-x-0/);
+    assert.match(html, /class="hidden sm:flex gap-1/);
+    const admBottomNav = html.slice(html.indexOf('id="mobile-bottom-nav"'));
+    assert.match(admBottomNav, /setAdminTab\('agenda'\)[\s\S]*Agenda/);
+    assert.match(admBottomNav, /setAdminTab\('patients'\)[\s\S]*Alumnos/);
+    assert.match(admBottomNav, /setAdminTab\('settings'\)[\s\S]*Horarios/);
+
+    // Al cerrar sesión se quita el panel y la clase del body
+    await h.app.hydrateSessionForUser(null);
+    assert.equal(h.document.body.classList.contains('has-mobile-nav'), false);
+    assert.doesNotMatch(h.appEl.innerHTML, /id="mobile-bottom-nav"/);
+  } finally {
+    h.cleanup();
+    fb.cleanup();
+  }
+});
+
+test('Portada mobile: conserva descripción y abre panel lateral derecho desde el ícono de perfil', async () => {
+  const engine = createMockFirebaseEngine();
+  const fb = await loadFirebaseModule({ engine });
+  const h = await loadAppModule({ backend: fb.mod, manualRaf: true });
+
+  try {
+    let html = h.appEl.innerHTML;
+    // Botón de perfil en el lateral derecho del header (solo mobile) y panel oculto por defecto en mobile
+    assert.match(html, /id="mobile-auth-trigger"[^>]*onclick="toggleMobileAuthPanel\(\)"/);
+    assert.match(html, /id="auth-drawer-backdrop"[^>]*class="hidden lg:block lg:col-span-5/);
+    assert.equal(h.document.body.classList.contains('mobile-auth-open'), false);
+    // Descripción completa visible y sin botones duplicados debajo
+    assert.match(html, /Licenciada en Terapia Familiar y Consejería[\s\S]*restaurar vínculos/);
+    assert.doesNotMatch(html, /goToAuth\('login'\)/);
+
+    // Al tocar el ícono de perfil se abre el panel lateral derecho sobre la vista mobile
+    h.window.toggleMobileAuthPanel();
+    html = h.appEl.innerHTML;
+    assert.equal(h.app.state.mobileAuthOpen, true);
+    assert.equal(h.document.body.classList.contains('mobile-auth-open'), true);
+    assert.match(html, /id="auth-drawer-backdrop"[^>]*class="fixed inset-0 z-50 flex justify-end/);
+    assert.match(html, /id="auth-panel"[^>]*animate-drawer-right/);
+
+    // Cambiar de pestaña dentro del panel abierto no lo cierra ni re-anima
+    h.window.setAuthTab('register');
+    html = h.appEl.innerHTML;
+    assert.equal(h.app.state.mobileAuthOpen, true);
+    assert.doesNotMatch(html, /id="auth-panel"[^>]*animate-drawer-right/);
+    assert.match(html, /id="reg-birth"[^>]*type="date"[^>]*max="\d{4}-\d{2}-\d{2}"[^>]*class="[^"]*field-date/);
+
+    // Cerrar el panel lateral vuelve al estado cerrado y libera el scroll del body
+    h.window.closeMobileAuthPanel();
+    assert.equal(h.app.state.mobileAuthOpen, false);
+    assert.equal(h.document.body.classList.contains('mobile-auth-open'), false);
+    assert.match(h.appEl.innerHTML, /id="auth-drawer-backdrop"[^>]*class="hidden lg:block/);
+  } finally {
+    h.cleanup();
+    fb.cleanup();
+  }
 });

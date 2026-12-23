@@ -2,6 +2,7 @@ export const ARG_TZ = 'America/Argentina/Buenos_Aires';
 export const DEFAULT_WHATSAPP = '5491100000000';
 export const MAX_WEEKLY_BLOCKS = 8;
 export const MAX_BLOCKED_DATES = 60;
+export const MAX_COUNTRIES = 60;
 
 const INACTIVE_APPT_STATUSES = new Set(['Cancelado', 'Asistió']);
 
@@ -12,17 +13,189 @@ export const RULE_CONFLICT_LABELS = {
 };
 
 export const COUNTRIES = [
-  { name: 'Argentina - Buenos Aires', short: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
-  { name: 'España - Madrid', short: 'España', tz: 'Europe/Madrid' },
-  { name: 'México - Ciudad de México', short: 'México', tz: 'America/Mexico_City' },
-  { name: 'Estados Unidos - Miami / Nueva York', short: 'Miami / NY', tz: 'America/New_York' },
-  { name: 'Estados Unidos - Los Ángeles', short: 'Los Ángeles', tz: 'America/Los_Angeles' },
-  { name: 'Chile - Santiago', short: 'Chile', tz: 'America/Santiago' },
-  { name: 'Colombia - Bogotá', short: 'Colombia', tz: 'America/Bogota' },
-  { name: 'Uruguay - Montevideo', short: 'Uruguay', tz: 'America/Montevideo' },
-  { name: 'Reino Unido - Londres', short: 'Londres', tz: 'Europe/London' },
-  { name: 'Australia - Sídney', short: 'Sídney', tz: 'Australia/Sydney' }
+  { name: 'Argentina', short: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
+  { name: 'España', short: 'España', tz: 'Europe/Madrid' },
+  { name: 'México', short: 'México', tz: 'America/Mexico_City' },
+  { name: 'Estados Unidos', short: 'Estados Unidos', tz: 'America/New_York' },
+  { name: 'Chile', short: 'Chile', tz: 'America/Santiago' },
+  { name: 'Colombia', short: 'Colombia', tz: 'America/Bogota' },
+  { name: 'Uruguay', short: 'Uruguay', tz: 'America/Montevideo' },
+  { name: 'Reino Unido', short: 'Reino Unido', tz: 'Europe/London' },
+  { name: 'Australia', short: 'Australia', tz: 'Australia/Sydney' }
 ];
+
+// Catálogo maestro de países (1 entrada por país, sin duplicados de país ni zona horaria)
+export const COUNTRY_CATALOG = [
+  { name: 'Alemania', tz: 'Europe/Berlin' },
+  { name: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
+  { name: 'Australia', tz: 'Australia/Sydney' },
+  { name: 'Austria', tz: 'Europe/Vienna' },
+  { name: 'Bélgica', tz: 'Europe/Brussels' },
+  { name: 'Bolivia', tz: 'America/La_Paz' },
+  { name: 'Brasil', tz: 'America/Sao_Paulo' },
+  { name: 'Canadá', tz: 'America/Toronto' },
+  { name: 'Chile', tz: 'America/Santiago' },
+  { name: 'China', tz: 'Asia/Shanghai' },
+  { name: 'Colombia', tz: 'America/Bogota' },
+  { name: 'Corea del Sur', tz: 'Asia/Seoul' },
+  { name: 'Costa Rica', tz: 'America/Costa_Rica' },
+  { name: 'Croacia', tz: 'Europe/Zagreb' },
+  { name: 'Cuba', tz: 'America/Havana' },
+  { name: 'Dinamarca', tz: 'Europe/Copenhagen' },
+  { name: 'Ecuador', tz: 'America/Guayaquil' },
+  { name: 'El Salvador', tz: 'America/El_Salvador' },
+  { name: 'Emiratos Árabes Unidos', tz: 'Asia/Dubai' },
+  { name: 'España', tz: 'Europe/Madrid' },
+  { name: 'Estados Unidos', tz: 'America/New_York' },
+  { name: 'Filipinas', tz: 'Asia/Manila' },
+  { name: 'Finlandia', tz: 'Europe/Helsinki' },
+  { name: 'Francia', tz: 'Europe/Paris' },
+  { name: 'Grecia', tz: 'Europe/Athens' },
+  { name: 'Guatemala', tz: 'America/Guatemala' },
+  { name: 'Honduras', tz: 'America/Tegucigalpa' },
+  { name: 'Hungría', tz: 'Europe/Budapest' },
+  { name: 'India', tz: 'Asia/Kolkata' },
+  { name: 'Irlanda', tz: 'Europe/Dublin' },
+  { name: 'Islandia', tz: 'Atlantic/Reykjavik' },
+  { name: 'Israel', tz: 'Asia/Jerusalem' },
+  { name: 'Italia', tz: 'Europe/Rome' },
+  { name: 'Japón', tz: 'Asia/Tokyo' },
+  { name: 'México', tz: 'America/Mexico_City' },
+  { name: 'Nicaragua', tz: 'America/Managua' },
+  { name: 'Noruega', tz: 'Europe/Oslo' },
+  { name: 'Nueva Zelanda', tz: 'Pacific/Auckland' },
+  { name: 'Países Bajos', tz: 'Europe/Amsterdam' },
+  { name: 'Panamá', tz: 'America/Panama' },
+  { name: 'Paraguay', tz: 'America/Asuncion' },
+  { name: 'Perú', tz: 'America/Lima' },
+  { name: 'Polonia', tz: 'Europe/Warsaw' },
+  { name: 'Portugal', tz: 'Europe/Lisbon' },
+  { name: 'Puerto Rico', tz: 'America/Puerto_Rico' },
+  { name: 'Reino Unido', tz: 'Europe/London' },
+  { name: 'República Checa', tz: 'Europe/Prague' },
+  { name: 'República Dominicana', tz: 'America/Santo_Domingo' },
+  { name: 'Rumania', tz: 'Europe/Bucharest' },
+  { name: 'Singapur', tz: 'Asia/Singapore' },
+  { name: 'Sudáfrica', tz: 'Africa/Johannesburg' },
+  { name: 'Suecia', tz: 'Europe/Stockholm' },
+  { name: 'Suiza', tz: 'Europe/Zurich' },
+  { name: 'Tailandia', tz: 'Asia/Bangkok' },
+  { name: 'Turquía', tz: 'Europe/Istanbul' },
+  { name: 'Uruguay', tz: 'America/Montevideo' },
+  { name: 'Venezuela', tz: 'America/Caracas' }
+];
+
+const IANA_TZ_RE = /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+){1,2}$/;
+
+export function normalizeCountryKey(name) {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function isValidIanaTz(tz) {
+  const clean = String(tz || '').trim();
+  if (!clean || clean.length < 3 || clean.length > 64 || !IANA_TZ_RE.test(clean)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: clean });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeCountriesList(list, maxCount = MAX_COUNTRIES) {
+  const source = Array.isArray(list) && list.length > 0 ? list : COUNTRIES;
+  const seenNames = new Set();
+  const seenTzs = new Set();
+  const out = [];
+
+  for (const item of source) {
+    const rawName = String(item?.name || '').trim().replace(/\s+/g, ' ');
+    const tz = String(item?.tz || '').trim();
+    if (rawName.length < 2 || rawName.length > 60) continue;
+    if (!isValidIanaTz(tz)) continue;
+    const nameKey = normalizeCountryKey(rawName);
+    const tzKey = tz.toLowerCase();
+    if (seenNames.has(nameKey) || seenTzs.has(tzKey)) continue;
+    seenNames.add(nameKey);
+    seenTzs.add(tzKey);
+    out.push({ name: rawName, short: rawName, tz });
+    if (out.length >= maxCount) break;
+  }
+
+  // Asegurar que Argentina (zona base del consultorio) siempre esté presente
+  const argKey = ARG_TZ.toLowerCase();
+  if (!seenTzs.has(argKey)) {
+    const argEntry = { name: 'Argentina', short: 'Argentina', tz: ARG_TZ };
+    if (seenNames.has(normalizeCountryKey('Argentina'))) {
+      const idx = out.findIndex((c) => normalizeCountryKey(c.name) === normalizeCountryKey('Argentina'));
+      if (idx >= 0) out.splice(idx, 1);
+    }
+    out.unshift(argEntry);
+    if (out.length > maxCount) out.length = maxCount;
+  }
+
+  return out;
+}
+
+export function findCountryDuplicate(list, candidate) {
+  const cleanName = String(candidate?.name || '').trim().replace(/\s+/g, ' ');
+  const cleanTz = String(candidate?.tz || '').trim();
+  const nameKey = normalizeCountryKey(cleanName);
+  const tzKey = cleanTz.toLowerCase();
+  const normalized = normalizeCountriesList(list);
+  const byName = normalized.find((c) => normalizeCountryKey(c.name) === nameKey);
+  if (byName) return { reason: 'name', existing: byName };
+  const byTz = normalized.find((c) => c.tz.toLowerCase() === tzKey);
+  if (byTz) return { reason: 'tz', existing: byTz };
+  return null;
+}
+
+export function addCountryToList(list, candidate, maxCount = MAX_COUNTRIES) {
+  const cleanName = String(candidate?.name || '').trim().replace(/\s+/g, ' ');
+  const cleanTz = String(candidate?.tz || '').trim();
+  if (cleanName.length < 2 || cleanName.length > 60) {
+    return { ok: false, error: 'Ingresa un nombre de país válido (2 a 60 caracteres).' };
+  }
+  if (!isValidIanaTz(cleanTz)) {
+    return { ok: false, error: 'Selecciona una zona horaria válida.' };
+  }
+  const current = normalizeCountriesList(list, maxCount);
+  if (current.length >= maxCount) {
+    return { ok: false, error: `Puedes configurar hasta ${maxCount} países.` };
+  }
+  const dup = findCountryDuplicate(current, { name: cleanName, tz: cleanTz });
+  if (dup) {
+    return {
+      ok: false,
+      duplicate: dup,
+      error: dup.reason === 'name'
+        ? `${dup.existing.name} ya está en la lista de países.`
+        : `Esa zona horaria ya está asignada a ${dup.existing.name}.`
+    };
+  }
+  return {
+    ok: true,
+    countries: [...current, { name: cleanName, short: cleanName, tz: cleanTz }]
+  };
+}
+
+export function removeCountryFromList(list, tz) {
+  const cleanTz = String(tz || '').trim();
+  if (cleanTz === ARG_TZ) {
+    return { ok: false, error: 'Argentina es la zona base del consultorio y no puede eliminarse.' };
+  }
+  const current = normalizeCountriesList(list);
+  const next = current.filter((c) => c.tz !== cleanTz);
+  if (next.length === current.length) {
+    return { ok: false, error: 'No se encontró ese país en la lista.' };
+  }
+  return { ok: true, countries: next };
+}
 
 export const DAYS_NAME = {
   1: 'Lunes',
@@ -34,8 +207,13 @@ export const DAYS_NAME = {
   0: 'Domingo'
 };
 
-export const meta = (tz) =>
-  COUNTRIES.find((c) => c.tz === tz) || { name: tz, short: String(tz || '').split('/').pop() || tz, tz };
+export const meta = (tz, countries = COUNTRIES) => {
+  const list = Array.isArray(countries) && countries.length > 0 ? countries : COUNTRIES;
+  const found = list.find((c) => c.tz === tz);
+  if (found) return { name: found.name, short: found.short || found.name, tz: found.tz };
+  const fallbackShort = String(tz || '').split('/').pop() || tz;
+  return { name: fallbackShort || tz, short: fallbackShort, tz };
+};
 
 export const escHtml = (s) =>
   String(s ?? '')
@@ -63,6 +241,7 @@ export function defaultRules() {
     allowStudentFixed: true,
     whatsappNumber: DEFAULT_WHATSAPP,
     blocked: [],
+    countries: COUNTRIES.map((c) => ({ name: c.name, short: c.name, tz: c.tz })),
     weekly: {
       1: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '19:00' }] },
       2: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '18:00' }] },
@@ -537,7 +716,7 @@ function escapeIcsText(str) {
 /**
  * Generates an RFC 5545 .ics calendar file for Apple Calendar, Outlook, and mobile calendars.
  */
-export function buildIcsContent({ appt, student, now = new Date() }) {
+export function buildIcsContent({ appt, student, now = new Date(), countries = COUNTRIES }) {
   if (!appt) return '';
   const tz = appt.tz || ARG_TZ;
   const pA = parts(appt.start, ARG_TZ);
@@ -546,7 +725,7 @@ export function buildIcsContent({ appt, student, now = new Date() }) {
   const summary = 'Sesión de Consejería Familiar · Lic. Flavia';
   const detailsParts = [
     student ? `Paciente/Alumno: ${fullName(student)}` : null,
-    `Horario local (${meta(tz).short}): ${pC.time} hs`,
+    `Horario local (${meta(tz, countries).short}): ${pC.time} hs`,
     tz !== ARG_TZ ? `Referencia Argentina: ${pA.time} hs` : null,
     appt.modality === 'fija' ? `Modalidad: Fija ${appt.recurrence || ''}`.trim() : 'Modalidad: Sesión suelta',
     appt.note ? `Nota: ${appt.note}` : null
@@ -580,12 +759,12 @@ export function buildIcsContent({ appt, student, now = new Date() }) {
 /**
  * Filters students by search query (name, DNI, email, country) and process status ('all' | 'Activo' | 'Alta').
  */
-export function filterStudentsList(students, { query = '', status = 'all' } = {}) {
+export function filterStudentsList(students, { query = '', status = 'all', countries = COUNTRIES } = {}) {
   const q = String(query || '').trim().toLowerCase();
   return students.filter((s) => {
     if (status && status !== 'all' && s.processStatus !== status) return false;
     if (!q) return true;
-    const country = meta(s.residenceTz);
+    const country = meta(s.residenceTz, countries);
     const haystack = [
       fullName(s),
       s.dni,
@@ -629,7 +808,7 @@ export function computeAdminSummary({ students = [], appts = [], now = new Date(
 /**
  * Builds a clean plain-text daily agenda summary for copying or sending to WhatsApp.
  */
-export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = [] }) {
+export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = [], countries = COUNTRIES }) {
   const dayActive = appts
     .filter((a) => a.status !== 'Cancelado' && parts(a.start, ARG_TZ).date === dateStr)
     .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
@@ -639,7 +818,7 @@ export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = []
     const st = students.find((s) => s.id === a.studentId);
     const pA = parts(a.start, ARG_TZ);
     const pC = parts(a.start, a.tz || ARG_TZ);
-    const loc = a.tz && a.tz !== ARG_TZ ? ` · ${pC.time} hs ${meta(a.tz).short}` : '';
+    const loc = a.tz && a.tz !== ARG_TZ ? ` · ${pC.time} hs ${meta(a.tz, countries).short}` : '';
     const mod = a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta';
     return `- ${pA.time} hs · ${fullName(st)} (${mod}${loc})`;
   });
@@ -677,6 +856,7 @@ export function cloneRules(rules) {
   return {
     ...rules,
     blocked: Array.isArray(rules?.blocked) ? [...rules.blocked] : [],
+    countries: normalizeCountriesList(rules?.countries),
     weekly
   };
 }
@@ -777,10 +957,12 @@ export function findAffectedAppointmentsForRulesChange({
   nextRules,
   appts = [],
   students = [],
-  now = new Date()
+  now = new Date(),
+  countries = null
 }) {
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const studentById = new Map(students.map((s) => [s.id, s]));
+  const activeCountries = countries || nextRules?.countries || currentRules?.countries || COUNTRIES;
 
   const futureActive = (Array.isArray(appts) ? appts : [])
     .filter((a) => isFutureActive(a, nowMs))
@@ -801,7 +983,7 @@ export function findAffectedAppointmentsForRulesChange({
       id: appt.id,
       studentId: appt.studentId,
       studentName: student ? fullName(student) : 'Alumno',
-      countryShort: meta(tz).short,
+      countryShort: meta(tz, activeCountries).short,
       tz,
       cliDate: pCli.date,
       cliTime: pCli.time,

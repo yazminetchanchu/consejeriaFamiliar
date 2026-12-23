@@ -49,6 +49,15 @@ test('Objetivo 5: Validación completa de arrays blocks (0..7) y blocked (0..59)
     }
     assert.match(rules, /isValidBlockedChunk10\(list\[50 : n\]\)/, `${filename} debe cubrir hasta el índice 59 de blocked`);
     assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidBlockedList\(data\.blocked\)/);
+
+    // Validación completa de data.countries opcional (1..60, 6 bloques de 10)
+    assert.match(rules, /function isValidCountryEntry\(entry\)/);
+    assert.match(rules, /function isValidCountriesList\(list\)[\s\S]*?n >= 1\s*&&\s*n <= 60/);
+    for (let i = 0; i <= 9; i++) {
+      assert.match(rules, new RegExp(`isValidCountryEntry\\(chunk\\[${i}\\]\\)`), `${filename} debe validar countries chunk[${i}]`);
+    }
+    assert.match(rules, /isValidCountriesChunk10\(list\[50 : n\]\)/, `${filename} debe cubrir hasta el índice 59 de countries`);
+    assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidCountriesList\(data\.countries\)/);
   }
 });
 

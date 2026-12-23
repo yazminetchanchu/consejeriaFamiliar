@@ -225,10 +225,32 @@ textarea {
 select.field-select {
   appearance: none;
   -webkit-appearance: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23847494' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   padding-right: 2.25rem;
+}
+
+input[type="date"].field-date {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  line-height: 1.4;
+}
+
+input[type="date"].field-date::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.4em;
+}
+
+input[type="date"].field-date::-webkit-calendar-picker-indicator {
+  opacity: 0.65;
+  cursor: pointer;
 }
 
 /* Interruptor minimalista (toggle) */
@@ -343,12 +365,44 @@ select.field-select {
   }
 }
 
+@keyframes drawerRight {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .animate-in {
   animation: fadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-modal {
   animation: modalIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-right {
+  animation: drawerRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 1024px) {
+  .animate-drawer-right {
+    animation: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  body.mobile-auth-open {
+    overflow: hidden;
+  }
+
+  #auth-panel {
+    box-shadow: -12px 0 36px -12px rgba(46, 26, 71, 0.22);
+  }
 }
 
 /* Monograma */
@@ -367,11 +421,55 @@ select.field-select {
   scrollbar-width: none;
 }
 
+.date-strip-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #D7C1E9 #F6F0FA;
+}
+
+.date-strip-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.date-strip-scroll::-webkit-scrollbar-track {
+  background: #F6F0FA;
+  border-radius: 9999px;
+}
+
+.date-strip-scroll::-webkit-scrollbar-thumb {
+  background: #D7C1E9;
+  border-radius: 9999px;
+}
+
+.date-strip-scroll::-webkit-scrollbar-thumb:hover {
+  background: #9B6BCE;
+}
+
 .safe-pb {
   padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
 }
 
+#wa-float-btn {
+  bottom: calc(1.1rem + env(safe-area-inset-bottom, 0px));
+}
+
+.mobile-bottom-nav {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 -8px 24px -14px rgba(46, 26, 71, 0.16);
+}
+
 @media (max-width: 639px) {
+  body.has-mobile-nav {
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.has-mobile-nav #wa-float-btn {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.has-mobile-nav #toast {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+  }
+
   input:not([type="checkbox"]):not([type="radio"]),
   select,
   textarea {
