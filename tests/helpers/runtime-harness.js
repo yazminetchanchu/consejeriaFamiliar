@@ -715,7 +715,8 @@ export async function loadAppModule({
   storageThrowOnSet = false,
   storageThrowOnGet = false,
   windowOpenImpl = null,
-  manualRaf = false
+  manualRaf = false,
+  clipboardFails = false
 } = {}) {
   const id = `app_${++_instanceSeq}`;
   const prevGlobals = {
@@ -869,13 +870,24 @@ export async function loadAppModule({
     ...env
   };
 
+  const copiedTexts = [];
+  const navigatorMock = {
+    clipboard: {
+      async writeText(text) {
+        if (clipboardFails) throw new Error('Clipboard blocked');
+        copiedTexts.push(String(text));
+      }
+    }
+  };
+
   globalThis.__TEST_APP__[id] = {
     env: fullEnv,
     globals: {
       window: win,
       document: doc,
       localStorage: localStorageMock,
-      requestAnimationFrame: rafFn
+      requestAnimationFrame: rafFn,
+      navigator: navigatorMock
     },
     loadBackend: () => {
       backendImportCalls += 1;
@@ -894,7 +906,7 @@ export async function loadAppModule({
   src = src.replace(/import\s+['"]\.\/styles\.css['"];?\r?\n?/, '');
   src = src.replace(
     /from\s*['"]\.\/domain\.js['"];?/,
-    `from '${domainUrl}';\nconst { window, document, localStorage, requestAnimationFrame } = globalThis.__TEST_APP__['${id}'].globals;`
+      `from '${domainUrl}';\nconst { window, document, localStorage, requestAnimationFrame, navigator } = globalThis.__TEST_APP__['${id}'].globals;`
   );
   src = src.replace(/import\(['"]\.\/firebase\.js['"]\)/g, `globalThis.__TEST_APP__['${id}'].loadBackend()`);
   src = src.replace(/import\.meta\.env/g, `globalThis.__TEST_APP__['${id}'].env`);
@@ -950,7 +962,12 @@ export const __test = {
   openFicha,
   setAdminTab,
   setStudentTab,
+  setSelectedDate,
+  toggleShowAllDates,
+  shiftCalendarMonth,
+  selectCalendarDate,
   setPatientSearch,
+  copyAdminDaySummary,
   changeAgendaCountry,
   selectBookingSlot,
   selectBookingMod,
@@ -1008,6 +1025,7 @@ export const __test = {
     waFloatEl,
     toasts,
     openedWindows,
+    copiedTexts,
     getRenderCount: () => renderCount,
     resetRenderCount: () => {
       renderCount = 0;
