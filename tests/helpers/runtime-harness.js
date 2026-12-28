@@ -183,8 +183,11 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
     return [...listeners.values()].filter((l) => l.active);
   }
 
-  function emitSnapshotForListener(listener, meta = { fromCache: false, hasPendingWrites: false }) {
+  function emitSnapshotForListener(listener, meta = { fromCache: false, hasPendingWrites: false }, { metadataOnly = false } = {}) {
     if (!listener.active) return;
+    // Simular comportamiento real de Firestore SDK: cambios solo de metadatos (ej. fromCache true->false sin cambios de datos)
+    // únicamente disparan onSnapshot si el listener se suscribió con { includeMetadataChanges: true }.
+    if (metadataOnly && !listener.options?.includeMetadataChanges) return;
     metrics.reads.onSnapshotDeliveries += 1;
     const snap =
       listener.target.kind === 'doc'
@@ -214,7 +217,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
 
   const authApi = {
     getAuth: (appObj) => ({ app: appObj, currentUser: null }),
-    connectAuthEmulator: () => {},
+    connectAuthEmulator: () => { },
     onAuthStateChanged: (_authObj, cb) => {
       authListeners.add(cb);
       return () => authListeners.delete(cb);
@@ -283,7 +286,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
     persistentLocalCache: (opts) => ({ type: 'persistent', ...opts }),
     persistentMultipleTabManager: () => ({ type: 'multi-tab' }),
     memoryLocalCache: () => ({ type: 'memory' }),
-    connectFirestoreEmulator: () => {},
+    connectFirestoreEmulator: () => { },
     serverTimestamp: () => new Date().toISOString(),
     doc: (_db, col, id) => ({ kind: 'doc', col, id }),
     collection: (_db, col) => ({ kind: 'collection', col, filters: [], orderBys: [] }),
@@ -417,19 +420,29 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
       }
       return result;
     },
-    onSnapshot: (target, onNext, onError) => {
+    onSnapshot: (target, onNextOrOptions, onErrorOrNext, maybeOnError) => {
+      let options = {};
+      let onNext = onNextOrOptions;
+      let onError = onErrorOrNext;
+      if (typeof onNextOrOptions === 'object' && onNextOrOptions !== null) {
+        options = onNextOrOptions;
+        onNext = onErrorOrNext;
+        onError = maybeOnError;
+      }
       metrics.reads.onSnapshotSubscriptions += 1;
       metrics.queries.push({
         op: 'onSnapshot',
         target: describeTarget(target),
         filters: target.filters || [],
-        orderBys: target.orderBys || []
+        orderBys: target.orderBys || [],
+        includeMetadataChanges: Boolean(options.includeMetadataChanges)
       });
       const id = listenerSeq++;
       const listener = {
         id,
         target,
         targetKey: describeTarget(target),
+        options: { includeMetadataChanges: Boolean(options.includeMetadataChanges) },
         onNext,
         onError,
         active: true,
@@ -604,8 +617,8 @@ export function createMockElement(id = '', tagName = 'DIV') {
       if (other === el) return true;
       return Boolean(other._parent === el);
     },
-    scrollIntoView() {},
-    prepend() {}
+    scrollIntoView() { },
+    prepend() { }
   };
   return el;
 }
@@ -807,6 +820,14 @@ export const __test = {
   hydrateSessionForUser,
   persistCandidateRules,
   proposeRulesChange,
+  confirmRulesImpactSave,
+  saveInitialRulesConfig,
+  updateRule,
+  addWeeklyBlock,
+  addAdminCountry,
+  removeAdminCountry,
+  saveWhatsAppNumber,
+  getEditableRules,
   getLatestAdminApptsForImpact,
   applyCancelFlow,
   applyCambiarTurno,

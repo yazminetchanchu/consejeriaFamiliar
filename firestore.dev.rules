@@ -169,10 +169,14 @@ service cloud.firestore {
              email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
-    // Validate YYYY-MM-DD date string format (anchored regex enforces exact length 10)
+    // Validate YYYY-MM-DD date string format (zero-regex to stay within Firestore regex/expression limits)
     function isValidCalendarDate(dateStr) {
       return dateStr is string &&
-             dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+             dateStr.size() == 10 &&
+             dateStr[4] == '-' &&
+             dateStr[7] == '-' &&
+             dateStr >= '1900-01-01' &&
+             dateStr <= '2999-12-31';
     }
 
     // Validate ISO 8601 UTC/offset datetime string (20..35 chars)
@@ -190,7 +194,7 @@ service cloud.firestore {
              isValidIsoDateString(data[field]);
     }
 
-    // Validate a chunk of 1..10 blocked YYYY-MM-DD date strings
+    // Validate a chunk of 1..10 blocked YYYY-MM-DD date strings (zero-regex, short-circuiting)
     function isValidBlockedChunk10(chunk) {
       let n = chunk.size();
       return n == 10
@@ -204,48 +208,49 @@ service cloud.firestore {
            isValidCalendarDate(chunk[7]) &&
            isValidCalendarDate(chunk[8]) &&
            isValidCalendarDate(chunk[9]))
-        : (isValidCalendarDate(chunk[0]) &&
-           (n <= 1 || isValidCalendarDate(chunk[1])) &&
-           (n <= 2 || isValidCalendarDate(chunk[2])) &&
-           (n <= 3 || isValidCalendarDate(chunk[3])) &&
-           (n <= 4 || isValidCalendarDate(chunk[4])) &&
-           (n <= 5 || isValidCalendarDate(chunk[5])) &&
-           (n <= 6 || isValidCalendarDate(chunk[6])) &&
-           (n <= 7 || isValidCalendarDate(chunk[7])) &&
-           (n <= 8 || isValidCalendarDate(chunk[8])));
+        : (isValidCalendarDate(chunk[0]) && (n == 1 || (
+           isValidCalendarDate(chunk[1]) && (n == 2 || (
+           isValidCalendarDate(chunk[2]) && (n == 3 || (
+           isValidCalendarDate(chunk[3]) && (n == 4 || (
+           isValidCalendarDate(chunk[4]) && (n == 5 || (
+           isValidCalendarDate(chunk[5]) && (n == 6 || (
+           isValidCalendarDate(chunk[6]) && (n == 7 || (
+           isValidCalendarDate(chunk[7]) && (n == 8 ||
+           isValidCalendarDate(chunk[8])))))))))))))))));
     }
 
-    // Validate up to 60 blocked YYYY-MM-DD date strings (every element 0..59)
+    // Validate up to 60 blocked YYYY-MM-DD date strings (every element 0..59, short-circuiting)
     function isValidBlockedList(list) {
       let n = list.size();
       return n == 0 || (
         n <= 60 &&
-        isValidBlockedChunk10(list[0 : (n < 10 ? n : 10)]) &&
-        (n <= 10 || isValidBlockedChunk10(list[10 : (n < 20 ? n : 20)])) &&
-        (n <= 20 || isValidBlockedChunk10(list[20 : (n < 30 ? n : 30)])) &&
-        (n <= 30 || isValidBlockedChunk10(list[30 : (n < 40 ? n : 40)])) &&
-        (n <= 40 || isValidBlockedChunk10(list[40 : (n < 50 ? n : 50)])) &&
-        (n <= 50 || isValidBlockedChunk10(list[50 : n]))
+        isValidBlockedChunk10(list[0 : (n < 10 ? n : 10)]) && (n <= 10 || (
+        isValidBlockedChunk10(list[10 : (n < 20 ? n : 20)]) && (n <= 20 || (
+        isValidBlockedChunk10(list[20 : (n < 30 ? n : 30)]) && (n <= 30 || (
+        isValidBlockedChunk10(list[30 : (n < 40 ? n : 40)]) && (n <= 40 || (
+        isValidBlockedChunk10(list[40 : (n < 50 ? n : 50)]) && (n <= 50 ||
+        isValidBlockedChunk10(list[50 : n]))))))))))
       );
     }
 
-    // Validate a single country/timezone entry inside config.rules.countries.
+    // Validate a single country/timezone entry inside config.rules.countries (zero-regex).
     // Accessing entry.name/entry.tz rejects missing keys; entry.size() == 2 rejects extraneous keys.
     function isValidCountryEntry(entry) {
       let name = entry.name;
       let tz = entry.tz;
+      let nl = name.size();
+      let tl = tz.size();
       return entry is map &&
              entry.size() == 2 &&
              name is string &&
-             name.size() >= 2 &&
-             name.size() <= 60 &&
+             nl >= 2 &&
+             nl <= 60 &&
              tz is string &&
-             tz.size() >= 3 &&
-             tz.size() <= 64 &&
-             tz.matches('^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+){1,2}$');
+             tl >= 3 &&
+             tl <= 64;
     }
 
-    // Validate a chunk of 1..10 country entries
+    // Validate a chunk of 1..10 country entries (zero-regex, short-circuiting)
     function isValidCountriesChunk10(chunk) {
       let n = chunk.size();
       return n == 10
@@ -259,31 +264,31 @@ service cloud.firestore {
            isValidCountryEntry(chunk[7]) &&
            isValidCountryEntry(chunk[8]) &&
            isValidCountryEntry(chunk[9]))
-        : (isValidCountryEntry(chunk[0]) &&
-           (n <= 1 || isValidCountryEntry(chunk[1])) &&
-           (n <= 2 || isValidCountryEntry(chunk[2])) &&
-           (n <= 3 || isValidCountryEntry(chunk[3])) &&
-           (n <= 4 || isValidCountryEntry(chunk[4])) &&
-           (n <= 5 || isValidCountryEntry(chunk[5])) &&
-           (n <= 6 || isValidCountryEntry(chunk[6])) &&
-           (n <= 7 || isValidCountryEntry(chunk[7])) &&
-           (n <= 8 || isValidCountryEntry(chunk[8])));
+        : (isValidCountryEntry(chunk[0]) && (n == 1 || (
+           isValidCountryEntry(chunk[1]) && (n == 2 || (
+           isValidCountryEntry(chunk[2]) && (n == 3 || (
+           isValidCountryEntry(chunk[3]) && (n == 4 || (
+           isValidCountryEntry(chunk[4]) && (n == 5 || (
+           isValidCountryEntry(chunk[5]) && (n == 6 || (
+           isValidCountryEntry(chunk[6]) && (n == 7 || (
+           isValidCountryEntry(chunk[7]) && (n == 8 ||
+           isValidCountryEntry(chunk[8])))))))))))))))));
     }
 
-    // Validate 1..60 country entries (every element 0..59)
+    // Validate 1..60 country entries (every element 0..59, short-circuiting)
     function isValidCountriesList(list) {
       let n = list.size();
       return n >= 1 &&
              n <= 60 &&
-             isValidCountriesChunk10(list[0 : (n < 10 ? n : 10)]) &&
-             (n <= 10 || isValidCountriesChunk10(list[10 : (n < 20 ? n : 20)])) &&
-             (n <= 20 || isValidCountriesChunk10(list[20 : (n < 30 ? n : 30)])) &&
-             (n <= 30 || isValidCountriesChunk10(list[30 : (n < 40 ? n : 40)])) &&
-             (n <= 40 || isValidCountriesChunk10(list[40 : (n < 50 ? n : 50)])) &&
-             (n <= 50 || isValidCountriesChunk10(list[50 : n]));
+             isValidCountriesChunk10(list[0 : (n < 10 ? n : 10)]) && (n <= 10 || (
+             isValidCountriesChunk10(list[10 : (n < 20 ? n : 20)]) && (n <= 20 || (
+             isValidCountriesChunk10(list[20 : (n < 30 ? n : 30)]) && (n <= 30 || (
+             isValidCountriesChunk10(list[30 : (n < 40 ? n : 40)]) && (n <= 40 || (
+             isValidCountriesChunk10(list[40 : (n < 50 ? n : 50)]) && (n <= 50 ||
+             isValidCountriesChunk10(list[50 : n]))))))))));
     }
 
-    // Validate a single HH:MM time block inside weekly schedule.
+    // Validate a single HH:MM time block inside weekly schedule (zero-regex).
     // Accessing block.start/block.end rejects missing keys; block.size() == 2 rejects extraneous keys.
     function isValidTimeBlock(block) {
       let s = block.start;
@@ -292,12 +297,17 @@ service cloud.firestore {
              block.size() == 2 &&
              s is string &&
              e is string &&
-             s.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
-             e.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$') &&
-             e > s;
+             s.size() == 5 &&
+             e.size() == 5 &&
+             s[2] == ':' &&
+             e[2] == ':' &&
+             s >= '00:00' &&
+             s <= '23:59' &&
+             e > s &&
+             e <= '24:00';
     }
 
-    // Validate up to 8 HH:MM time blocks for a weekday (every element 0..7)
+    // Validate up to 8 HH:MM time blocks for a weekday (every element 0..7, short-circuiting)
     function isValidTimeBlocksList(blocks) {
       let n = blocks.size();
       return n == 0 || (
@@ -311,13 +321,13 @@ service cloud.firestore {
                isValidTimeBlock(blocks[5]) &&
                isValidTimeBlock(blocks[6]) &&
                isValidTimeBlock(blocks[7]))
-            : (isValidTimeBlock(blocks[0]) &&
-               (n <= 1 || isValidTimeBlock(blocks[1])) &&
-               (n <= 2 || isValidTimeBlock(blocks[2])) &&
-               (n <= 3 || isValidTimeBlock(blocks[3])) &&
-               (n <= 4 || isValidTimeBlock(blocks[4])) &&
-               (n <= 5 || isValidTimeBlock(blocks[5])) &&
-               (n <= 6 || isValidTimeBlock(blocks[6])))
+            : (isValidTimeBlock(blocks[0]) && (n == 1 || (
+               isValidTimeBlock(blocks[1]) && (n == 2 || (
+               isValidTimeBlock(blocks[2]) && (n == 3 || (
+               isValidTimeBlock(blocks[3]) && (n == 4 || (
+               isValidTimeBlock(blocks[4]) && (n == 5 || (
+               isValidTimeBlock(blocks[5]) && (n == 6 ||
+               isValidTimeBlock(blocks[6])))))))))))))
         )
       );
     }

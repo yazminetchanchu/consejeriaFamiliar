@@ -12,8 +12,6 @@ import {
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   memoryLocalCache,
   connectFirestoreEmulator,
   doc,
@@ -87,14 +85,10 @@ if (isLocalEmulator) {
   connectFirestoreEmulator(dbInstance, '127.0.0.1', 8080);
 } else {
   try {
-    const localCache =
-      typeof indexedDB !== 'undefined'
-        ? persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-        : memoryLocalCache();
     dbInstance = initializeFirestore(
       app,
       {
-        localCache,
+        localCache: memoryLocalCache(),
         experimentalAutoDetectLongPolling: true
       },
       DATABASE_ID
@@ -225,11 +219,11 @@ export async function signOutAccount() {
   await signOut(auth);
 }
 
-// Verifica si el usuario autenticado tiene rol de administración en /admins/{uid}
+// Verifica si el usuario autenticado tiene rol de administración en /admins/{uid} (priorizando servidor)
 export async function checkIsAdmin(uid) {
   if (!uid) return false;
   try {
-    const snap = await getDoc(doc(db, 'admins', uid));
+    const snap = await getFreshDoc(doc(db, 'admins', uid));
     return snap.exists();
   } catch {
     return false;
@@ -258,7 +252,7 @@ function sanitizeRulesForFirestore(rules) {
     name: c.name,
     tz: c.tz
   }));
-  return {
+  const payload = {
     duration: Math.round(Number(rules.duration)),
     buffer: Math.round(Number(rules.buffer)),
     minHours: Math.round(Number(rules.minHours)),
@@ -267,10 +261,13 @@ function sanitizeRulesForFirestore(rules) {
     allowStudentFixed: Boolean(rules.allowStudentFixed),
     whatsappNumber: String(rules.whatsappNumber || '').replace(/\D/g, ''),
     blocked: purgePastBlockedDates(rules.blocked, todayArg, MAX_BLOCKED_DATES),
-    countries,
     weekly,
     updatedAt: serverTimestamp()
   };
+  if (countries.length > 0) {
+    payload.countries = countries;
+  }
+  return payload;
 }
 
 function sortAppointmentsByStart(list) {
@@ -310,21 +307,22 @@ function normalizeClinicRulesDoc(snap) {
       blocks: Array.isArray(entry.blocks) ? entry.blocks.map(b => ({ start: b.start, end: b.end })) : []
     };
   }
+  const toFiniteOrNull = (v) => (v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
   return {
-    duration: Number(data.duration),
-    buffer: Number(data.buffer),
-    minHours: Number(data.minHours),
-    maxDays: Number(data.maxDays),
-    defaultFixedCount: Number(data.defaultFixedCount),
+    duration: toFiniteOrNull(data.duration),
+    buffer: toFiniteOrNull(data.buffer),
+    minHours: toFiniteOrNull(data.minHours),
+    maxDays: toFiniteOrNull(data.maxDays),
+    defaultFixedCount: toFiniteOrNull(data.defaultFixedCount),
     allowStudentFixed: Boolean(data.allowStudentFixed),
-    whatsappNumber: String(data.whatsappNumber || '5491100000000'),
+    whatsappNumber: String(data.whatsappNumber || '').replace(/\D/g, ''),
     blocked: Array.isArray(data.blocked) ? [...data.blocked] : [],
     countries: normalizeCountriesList(data.countries, MAX_COUNTRIES),
     weekly
   };
 }
 
-export async function loadClinicRules(forceServer = false) {
+export async function loadClinicRules(forceServer = true) {
   const ref = doc(db, 'config', 'rules');
   const snap = forceServer ? await getFreshDoc(ref) : await getDoc(ref);
   return normalizeClinicRulesDoc(snap);
@@ -333,6 +331,7 @@ export async function loadClinicRules(forceServer = false) {
 export function subscribeClinicRules(onData, onError) {
   return onSnapshot(
     doc(db, 'config', 'rules'),
+    { includeMetadataChanges: true },
     (snap) => {
       onData?.(normalizeClinicRulesDoc(snap), {
         fromCache: snap.metadata.fromCache,
@@ -346,7 +345,9 @@ export function subscribeClinicRules(onData, onError) {
 }
 
 export async function saveClinicRules(rules) {
-  await setDoc(doc(db, 'config', 'rules'), sanitizeRulesForFirestore(rules));
+  const sanitized = sanitizeRulesForFirestore(rules);
+  await setDoc(doc(db, 'config', 'rules'), sanitized);
+  return normalizeClinicRulesDoc({ exists: () => true, data: () => sanitized });
 }
 
 // Registro atómico de alumno sin contraseña: Auth (por DNI) + dniIndex/{dni} + students/{uid}
@@ -432,6 +433,7 @@ export function subscribeStudentWorkspace(uid, { onProfile, onAppointments, onBu
   const unsubs = [
     onSnapshot(
       doc(db, 'students', uid),
+      { includeMetadataChanges: true },
       (snap) => {
         const student = snap.exists() ? { id: snap.id, notes: '', ...snap.data() } : null;
         onProfile?.(student, {
@@ -439,10 +441,11 @@ export function subscribeStudentWorkspace(uid, { onProfile, onAppointments, onBu
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'profile')
     ),
     onSnapshot(
       query(collection(db, 'appointments'), where('studentId', '==', uid), orderBy('start', 'asc')),
+      { includeMetadataChanges: true },
       (snap) => {
         const appts = sortAppointmentsByStart(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         onAppointments?.(appts, {
@@ -450,10 +453,11 @@ export function subscribeStudentWorkspace(uid, { onProfile, onAppointments, onBu
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'appointments')
     ),
     onSnapshot(
       query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso)),
+      { includeMetadataChanges: true },
       (snap) => {
         const slots = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         onBusySlots?.(slots, {
@@ -461,7 +465,7 @@ export function subscribeStudentWorkspace(uid, { onProfile, onAppointments, onBu
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'busySlots')
     )
   ];
   return () => {
@@ -480,6 +484,7 @@ export function subscribeAdminWorkspace({ onStudents, onStudentNotes, onAppointm
   const unsubs = [
     onSnapshot(
       collection(db, 'students'),
+      { includeMetadataChanges: true },
       (snap) => {
         const students = sortStudentsByName(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         onStudents?.(students, {
@@ -487,10 +492,11 @@ export function subscribeAdminWorkspace({ onStudents, onStudentNotes, onAppointm
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'students')
     ),
     onSnapshot(
       collection(db, 'studentNotes'),
+      { includeMetadataChanges: true },
       (snap) => {
         const notesMap = new Map(snap.docs.map(d => [d.id, d.data().notes || '']));
         onStudentNotes?.(notesMap, {
@@ -498,10 +504,11 @@ export function subscribeAdminWorkspace({ onStudents, onStudentNotes, onAppointm
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'studentNotes')
     ),
     onSnapshot(
       collection(db, 'appointments'),
+      { includeMetadataChanges: true },
       (snap) => {
         const appts = sortAppointmentsByStart(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         const busySlots = appts
@@ -512,7 +519,7 @@ export function subscribeAdminWorkspace({ onStudents, onStudentNotes, onAppointm
           hasPendingWrites: snap.metadata.hasPendingWrites
         });
       },
-      (err) => onError?.(err)
+      (err) => onError?.(err, 'appointments')
     )
   ];
   return () => {

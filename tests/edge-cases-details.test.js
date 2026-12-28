@@ -2,18 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ARG_TZ,
-  DEFAULT_WHATSAPP,
   MAX_WEEKLY_BLOCKS,
   MAX_BLOCKED_DATES,
   MAX_COUNTRIES,
-  COUNTRIES,
   COUNTRY_CATALOG,
   normalizeCountryKey,
   isValidIanaTz,
   normalizeCountriesList,
   addCountryToList,
   removeCountryFromList,
-  defaultRules,
+  emptyRules,
+  validateRulesForSave,
   toUtc,
   parts,
   addDays,
@@ -52,6 +51,7 @@ import {
   escHtml,
   meta
 } from '../src/domain.js';
+import { makeTestRules, TEST_COUNTRIES } from './helpers/test-fixtures.js';
 import { createMockFirebaseEngine, loadFirebaseModule } from './helpers/runtime-harness.js';
 
 test('Detalles DST: transiciones de otoño/primavera en Madrid, Nueva York y Sídney y años bisiestos', () => {
@@ -104,17 +104,17 @@ test('Detalles de generación de slots: duration<=0, buffer=0, bloques malformad
   const now = toUtc('2026-07-06', '08:00', ARG_TZ); // Lunes
 
   // duration <= 0 o step <= 0 nunca debe entrar en bucle infinito
-  const zeroDur = defaultRules();
+  const zeroDur = makeTestRules();
   zeroDur.duration = 0;
   assert.deepEqual(getFreeSlotsFor({ rules: zeroDur, busySlots: [], targetTz: ARG_TZ, now }), []);
 
-  const negStep = defaultRules();
+  const negStep = makeTestRules();
   negStep.duration = 30;
   negStep.buffer = -30;
   assert.deepEqual(getFreeSlotsFor({ rules: negStep, busySlots: [], targetTz: ARG_TZ, now }), []);
 
   // buffer = 0: sesiones pegadas [09:00-09:50) y [09:50-10:40) no colisionan
-  const backToBack = defaultRules();
+  const backToBack = makeTestRules();
   backToBack.duration = 50;
   backToBack.buffer = 0;
   backToBack.minHours = 0;
@@ -148,7 +148,7 @@ test('Detalles de generación de slots: duration<=0, buffer=0, bloques malformad
   assert.deepEqual(slots.map((s) => s.argTime), ['09:00', '10:40']);
 
   // Borde exacto minMs: con minHours=2 desde 08:00 -> minMs=10:00 (10:00 incluido, 09:00 excluido)
-  const exactMin = defaultRules();
+  const exactMin = makeTestRules();
   exactMin.minHours = 2;
   exactMin.maxDays = 1;
   exactMin.weekly[1] = { on: true, blocks: [{ start: '09:00', end: '12:00' }] };
@@ -174,7 +174,7 @@ test('Detalles de generación de slots: duration<=0, buffer=0, bloques malformad
 });
 
 test('Detalles de medianoche: sesión que termina a 24:00 cumple, pero sesión que desborda a 00:20 no cumple', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.weekly[4] = { on: true, blocks: [{ start: '18:00', end: '24:00' }] }; // Jueves
 
   // 23:10 a 00:00 (+50m) -> endMin = 1440 -> cumple
@@ -203,7 +203,7 @@ test('Detalles de medianoche: sesión que termina a 24:00 cumple, pero sesión q
 });
 
 test('Detalles de prioridad de conflictos e inmutabilidad en findAffectedAppointmentsForRulesChange', () => {
-  const baseRules = defaultRules();
+  const baseRules = makeTestRules();
   const nextRules = cloneRules(baseRules);
   nextRules.blocked = ['2026-07-06']; // Lunes bloqueado
   nextRules.weekly[1] = { on: false, blocks: [] }; // Y además desactivado y sin bloques
@@ -232,7 +232,7 @@ test('Detalles de prioridad de conflictos e inmutabilidad en findAffectedAppoint
   });
   assert.equal(res.count, 1);
   assert.equal(res.affected[0].reason, 'blocked_day');
-  assert.equal(res.affected[0].studentName, 'Alumno');
+  assert.equal(res.affected[0].studentName, 'Consultante');
   assert.equal(res.affected[0].countryShort, 'España');
 
   // Inmutabilidad garantizada
@@ -260,8 +260,8 @@ test('Detalles de validación, formato, escapes, ICS, WhatsApp y cancelaciones l
   assert.equal(isValidEmail(''), false);
   assert.equal(isValidEmail('con espacio@mail.com'), false);
   assert.equal(isValidEmail('  ana.perez+1@dominio.co  '), true);
-  assert.equal(fullName(null), 'Alumno');
-  assert.equal(fullName({ firstName: '   ', lastName: '' }), 'Alumno');
+  assert.equal(fullName(null), 'Consultante');
+  assert.equal(fullName({ firstName: '   ', lastName: '' }), 'Consultante');
   assert.equal(fullName({ firstName: 'Flavia' }), 'Flavia');
 
   // Escape HTML con nulos y números
@@ -279,9 +279,11 @@ test('Detalles de validación, formato, escapes, ICS, WhatsApp y cancelaciones l
   assert.equal(formatDayOffsetBadge(-2), '-2d');
   assert.equal(meta('').short, '');
 
-  assert.equal(getCleanWhatsAppNumber(null), DEFAULT_WHATSAPP);
-  assert.equal(getCleanWhatsAppNumber({ whatsappNumber: '---' }), DEFAULT_WHATSAPP);
+  assert.equal(getCleanWhatsAppNumber(null), '');
+  assert.equal(getCleanWhatsAppNumber({ whatsappNumber: '---' }), '');
+  assert.equal(getCleanWhatsAppNumber({ whatsappNumber: '+54 9 11 5555-4444' }), '5491155554444');
   assert.equal(buildWhatsAppReminderUrlFor({ appt: null }), '#');
+  assert.equal(buildWhatsAppReminderUrlFor({ appt: { start: '2026-07-15T18:00:00.000Z', tz: ARG_TZ }, rules: emptyRules() }), '#');
   assert.equal(buildGoogleCalendarUrlFor({ appt: null }), '#');
   assert.equal(buildIcsContent({ appt: null }), '');
 
@@ -294,7 +296,7 @@ test('Detalles de validación, formato, escapes, ICS, WhatsApp y cancelaciones l
     now: new Date('2026-07-01T00:00:00Z')
   });
   assert.match(ics, /Ruta C:\\\\test\\nLínea 2\\; fin\\, ok/);
-  assert.doesNotMatch(ics, /Paciente\/Alumno:/);
+  assert.doesNotMatch(ics, /Consultante:/);
 
   // Cancelación límite: targetAppt nulo, serie sobre suelta, otros alumnos y estado Asistió
   assert.deepEqual(evaluateCancellationPlan({ appts: [], targetAppt: null }), {
@@ -396,7 +398,7 @@ test('Detalles de firebase.js: sanitizeRulesForFirestore y formatFirebaseError c
     assert.equal(fb.isSyntheticDniEmail('real@mail.com'), false);
 
     // sanitizeRulesForFirestore filtra bloques inválidos, ordena, recorta a MAX_WEEKLY_BLOCKS y limpia blocked/whatsapp
-    const messyRules = defaultRules();
+    const messyRules = makeTestRules();
     messyRules.duration = 49.7;
     messyRules.whatsappNumber = '+54 (9) 11-2233-4455';
     messyRules.weekly[1] = {
@@ -432,12 +434,12 @@ test('Detalles de firebase.js: sanitizeRulesForFirestore y formatFirebaseError c
       const d = String(1 + (i % 28)).padStart(2, '0');
       return `2099-${m}-${d}`;
     });
-    const sanitizedCap = fb.__fbTest.sanitizeRulesForFirestore({ ...defaultRules(), blocked: manyBlocked });
+    const sanitizedCap = fb.__fbTest.sanitizeRulesForFirestore({ ...makeTestRules(), blocked: manyBlocked });
     assert.equal(sanitizedCap.blocked.length, MAX_BLOCKED_DATES);
 
     // sanitizeRulesForFirestore deduplica países por nombre normalizado y zona horaria
     const sanitizedCountries = fb.__fbTest.sanitizeRulesForFirestore({
-      ...defaultRules(),
+      ...makeTestRules(),
       countries: [
         { name: 'Argentina', tz: ARG_TZ },
         { name: 'argentina', tz: 'America/Cordoba' }, // duplicado por nombre
@@ -458,25 +460,18 @@ test('Detalles de firebase.js: sanitizeRulesForFirestore y formatFirebaseError c
   }
 });
 
-test('Países: lugares solo por país, catálogo válido y sin duplicados', () => {
-  // Lista por defecto solo contiene países (sin sufijo " - Ciudad") y sin duplicados
-  const seenNames = new Set();
-  const seenTzs = new Set();
-  for (const c of COUNTRIES) {
-    assert.ok(!c.name.includes(' - '), `No debe incluir ciudad: ${c.name}`);
-    assert.equal(c.short, c.name);
-    assert.ok(isValidIanaTz(c.tz), `Zona horaria inválida: ${c.tz}`);
-    const nk = normalizeCountryKey(c.name);
-    assert.ok(!seenNames.has(nk), `País duplicado por defecto: ${c.name}`);
-    assert.ok(!seenTzs.has(c.tz.toLowerCase()), `TZ duplicada por defecto: ${c.tz}`);
-    seenNames.add(nk);
-    seenTzs.add(c.tz.toLowerCase());
-  }
+test('Países: sin datos preestablecidos, catálogo válido y sin duplicados', () => {
+  // normalizeCountriesList vacío NO inyecta países preestablecidos ni Argentina
+  assert.deepEqual(normalizeCountriesList([]), []);
+  assert.deepEqual(normalizeCountriesList(null), []);
+  assert.deepEqual(emptyRules().countries, []);
+  assert.equal(validateRulesForSave(emptyRules()).ok, false);
 
   // Todo el catálogo maestro tiene nombres únicos y zonas IANA válidas
   const catNames = new Set();
   const catTzs = new Set();
   for (const c of COUNTRY_CATALOG) {
+    assert.ok(!c.name.includes(' - '), `No debe incluir ciudad: ${c.name}`);
     assert.ok(isValidIanaTz(c.tz), `TZ inválida en catálogo: ${c.name} -> ${c.tz}`);
     const nk = normalizeCountryKey(c.name);
     assert.ok(!catNames.has(nk), `País duplicado en catálogo: ${c.name}`);
@@ -486,7 +481,7 @@ test('Países: lugares solo por país, catálogo válido y sin duplicados', () =
   }
 
   // Alta y baja con prevención de duplicados
-  const added = addCountryToList(COUNTRIES, { name: 'Italia', tz: 'Europe/Rome' });
+  const added = addCountryToList(TEST_COUNTRIES, { name: 'Italia', tz: 'Europe/Rome' });
   assert.equal(added.ok, true);
   assert.equal(meta('Europe/Rome', added.countries).short, 'Italia');
 
@@ -498,15 +493,16 @@ test('Países: lugares solo por país, catálogo válido y sin duplicados', () =
   assert.equal(dupTz.ok, false);
   assert.equal(dupTz.duplicate?.reason, 'tz');
 
-  // Argentina no se puede eliminar; Italia sí
-  assert.equal(removeCountryFromList(added.countries, ARG_TZ).ok, false);
+  // Cualquier país puede quitarse de la lista sin forzar Argentina
+  const removedArg = removeCountryFromList(added.countries, ARG_TZ);
+  assert.equal(removedArg.ok, true);
+  assert.ok(!removedArg.countries.some((c) => c.tz === ARG_TZ));
   const removed = removeCountryFromList(added.countries, 'Europe/Rome');
   assert.equal(removed.ok, true);
   assert.ok(!removed.countries.some((c) => c.tz === 'Europe/Rome'));
 
-  // normalizeCountriesList siempre conserva Argentina aunque falte
+  // normalizeCountriesList conserva solo los países provistos sin inyectar Argentina
   const onlySpain = normalizeCountriesList([{ name: 'España', tz: 'Europe/Madrid' }]);
-  assert.equal(onlySpain[0].tz, ARG_TZ);
-  assert.equal(onlySpain[1].tz, 'Europe/Madrid');
+  assert.deepEqual(onlySpain, [{ name: 'España', short: 'España', tz: 'Europe/Madrid' }]);
   assert.ok(onlySpain.length <= MAX_COUNTRIES);
 });

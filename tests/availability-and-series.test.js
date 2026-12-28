@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ARG_TZ,
-  defaultRules,
   toUtc,
   parts,
   hasOverlap,
@@ -10,9 +9,10 @@ import {
   buildSeriesOccurrencesFor,
   hasWeeklyBlockOverlap
 } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 
 test('Objetivo 2: Generación de turnos respeta duración, descanso, anticipación mínima y feriados', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.duration = 50;
   rules.buffer = 10;
   rules.minHours = 12;
@@ -90,7 +90,7 @@ test('Objetivo 2: Prevención de doble reserva (hasOverlap) y exclusión de turn
 });
 
 test('Objetivo 2: Deduplicación si hay bloques horarios superpuestos y validación de bloques', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.minHours = 0;
   rules.maxDays = 2;
   // Configuramos dos bloques solapados para miércoles (día 3)
@@ -119,7 +119,7 @@ test('Objetivo 2: Deduplicación si hay bloques horarios superpuestos y validaci
 });
 
 test('Objetivo 2: Series fijas (semanal y quincenal) mantienen hora Argentina incluso cruzando cambio DST europeo y marcan feriados/conflictos', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   // Cambio de horario en Europa: último domingo de marzo 2026 es 29 de marzo
   // Iniciamos serie semanal el jueves 2026-03-19 a las 18:00 Arg
   const startUtc = toUtc('2026-03-19', '18:00', ARG_TZ).toISOString();
@@ -178,7 +178,7 @@ test('Objetivo 2: Series fijas (semanal y quincenal) mantienen hora Argentina in
 });
 
 test('Objetivo 2: Los slots con cruce de día reportan signo correcto (+1d / -1d) según dirección horaria', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.minHours = 0;
   rules.maxDays = 2;
   // Jueves 2026-07-09 tiene bloque 18:00-23:00 Arg

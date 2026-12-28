@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARG_TZ, defaultRules, toUtc, addDays, parts } from '../src/domain.js';
+import { ARG_TZ, toUtc, addDays, parts } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 import {
   createMockFirebaseEngine,
   loadFirebaseModule,
@@ -17,7 +18,7 @@ function futureIso(daysAhead, hour = '10:00', durationMin = 50) {
 
 test('Lecturas 1: ensureRulesSubscription es idempotente y nunca duplica el listener de config/rules', async () => {
   const engine = createMockFirebaseEngine({
-    initialData: { config: { rules: defaultRules() } }
+    initialData: { config: { rules: makeTestRules() } }
   });
   const { mod: fb, cleanup: cleanupFb } = await loadFirebaseModule({ engine });
   const h = await loadAppModule({ backend: fb, manualRaf: true });
@@ -47,7 +48,7 @@ test('Lecturas 2: Espacio alumno abre exactamente 3 listeners acotados, sin leer
   const future = futureIso(4, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -94,8 +95,8 @@ test('Lecturas 2: Espacio alumno abre exactamente 3 listeners acotados, sin leer
 
     await h.app.hydrateSessionForUser({ uid: 'stu_1', email: 'dni.33111222@alumnos.licflavia.app' });
 
-    // 1 lectura de admins/stu_1 para detectar rol + 3 listeners de workspace (rules ya estaba suscripto)
-    assert.equal(engine.metrics.reads.getDoc, 1);
+    // 1 lectura de servidor de admins/stu_1 para detectar rol + 3 listeners de workspace (rules ya estaba suscripto)
+    assert.equal(engine.metrics.reads.getDocFromServer, 1);
     assert.equal(engine.metrics.reads.onSnapshotSubscriptions, 3);
 
     const active = engine.activeListeners();
@@ -128,7 +129,7 @@ test('Lecturas 3: Espacio admin abre 3 listeners y deriva busySlots en memoria s
   const future = futureIso(3, '11:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: { uid: 'stu_1', dni: '30111222', firstName: 'Ana', lastName: 'Pérez', email: 'ana@mail.com', birthDate: '1990-01-01', residenceTz: ARG_TZ, processStatus: 'Activo' }
@@ -174,7 +175,7 @@ test('Lecturas 3: Espacio admin abre 3 listeners y deriva busySlots en memoria s
 test('Lecturas 4: Cambiar de sesión, cerrar sesión y cuentas orphan cierran listeners previos sin fugas', async () => {
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: { uid: 'stu_1', dni: '33111222', firstName: 'Lucía', lastName: 'Gómez', email: 'lucia@mail.com', birthDate: '1990-01-01', residenceTz: ARG_TZ, processStatus: 'Activo' }
@@ -212,7 +213,7 @@ test('Lecturas 4: Cambiar de sesión, cerrar sesión y cuentas orphan cierran li
 test('Lecturas 5: Navegación UI, búsqueda, cambio de país y cambio de día consumen 0 lecturas de Firestore', async () => {
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: { uid: 'stu_1', dni: '30111222', firstName: 'Ana', lastName: 'Pérez', email: 'ana@mail.com', birthDate: '1990-01-01', residenceTz: ARG_TZ, processStatus: 'Activo' }
@@ -252,7 +253,7 @@ test('Lecturas 6: loadClinicRules cache vs server, checkIsAdmin vacío, devQuick
   const future = futureIso(5, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       bookedSlots: {
         old: { start: '2023-01-01T10:00:00.000Z', end: '2023-01-01T10:50:00.000Z', status: 'Confirmado', ownerUid: 'u1' },
         cancelled: { start: future.start, end: future.end, status: 'Cancelado', ownerUid: 'u1' },
@@ -280,19 +281,20 @@ test('Lecturas 6: loadClinicRules cache vs server, checkIsAdmin vacío, devQuick
     // 1) checkIsAdmin('') hace 0 lecturas
     assert.equal(await fb.checkIsAdmin(''), false);
     assert.equal(await fb.checkIsAdmin(null), false);
+    assert.equal(engine.metrics.reads.getDocFromServer, 0);
     assert.equal(engine.metrics.reads.getDoc, 0);
 
     // 2) isDevQuickAdminUser detecta al admin dev sin leer /admins/{uid}
     assert.equal(fb.isDevQuickAdminUser({ email: 'DEV@flavia.test' }), true);
-    assert.equal(engine.metrics.reads.getDoc, 0);
-
-    // 3) loadClinicRules(false) usa getDoc (caché-friendly), loadClinicRules(true) usa getDocFromServer
-    await fb.loadClinicRules(false);
-    assert.equal(engine.metrics.reads.getDoc, 1);
     assert.equal(engine.metrics.reads.getDocFromServer, 0);
 
-    await fb.loadClinicRules(true);
+    // 3) loadClinicRules() prioriza servidor por defecto (getDocFromServer); forceServer=false usa getDoc
+    await fb.loadClinicRules();
     assert.equal(engine.metrics.reads.getDocFromServer, 1);
+    assert.equal(engine.metrics.reads.getDoc, 0);
+
+    await fb.loadClinicRules(false);
+    assert.equal(engine.metrics.reads.getDoc, 1);
 
     // 4) fetchActiveBusySlots y fetchFutureActiveAppointments filtran por end > ...
     const slots = await fb.fetchActiveBusySlots();
@@ -308,10 +310,10 @@ test('Lecturas 6: loadClinicRules cache vs server, checkIsAdmin vacío, devQuick
   }
 });
 
-test('Lecturas 7: Caché fría (fromCache=true) no siembra reglas por defecto y batch atómico agrupa escrituras de series', async () => {
+test('Lecturas 7: Sin datos en BD nunca siembra reglas preestablecidas y batch atómico agrupa escrituras de series', async () => {
   const engine = createMockFirebaseEngine({
     initialData: {
-      // config/rules ausente en store para probar comportamiento ante fromCache=true
+      // config/rules ausente en store para verificar que no se siembran datos preestablecidos
       admins: { adm_1: { active: true } },
       students: {
         stu_1: { uid: 'stu_1', dni: '33111222', firstName: 'Lucía', lastName: 'Gómez', email: 'l@m.com', birthDate: '1990-01-01', residenceTz: ARG_TZ, processStatus: 'Activo' }
@@ -335,14 +337,18 @@ test('Lecturas 7: Caché fría (fromCache=true) no siembra reglas por defecto y 
     await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'admin@mail.com' });
     await h.flushMicrotasks();
 
-    // Con fromCache=true NO debe escribir reglas por defecto al servidor
-    assert.equal(engine.metrics.writes.setDoc, 0, 'Nunca debe sembrar defaultRules con datos solo de caché');
+    // Con fromCache=true NO escribe reglas por defecto
+    assert.equal(engine.metrics.writes.setDoc, 0, 'Nunca debe sembrar reglas preestablecidas');
 
-    // Al llegar confirmación del servidor (fromCache: false) sin reglas, siembra exactamente 1 vez
+    // Al llegar confirmación del servidor (fromCache: false) sin reglas, tampoco siembra datos preestablecidos
     const rulesListener = engine.activeListeners().find((l) => l.targetKey === 'config/rules');
     engine.emitSnapshotForListener(rulesListener, { fromCache: false, hasPendingWrites: false });
     await h.flushMicrotasks(10);
-    assert.equal(engine.metrics.writes.setDoc, 1, 'Debe sembrar defaultRules una sola vez al confirmar servidor');
+    assert.equal(engine.metrics.writes.setDoc, 0, 'Nunca debe autogenerar ni sembrar reglas preestablecidas en la BD');
+    assert.equal(h.app.state.rulesLoadedFromDb, false);
+    assert.equal(h.app.state.rules.duration, null);
+    assert.equal(h.app.state.rules.whatsappNumber, '');
+    assert.deepEqual(h.app.state.rules.countries, []);
 
     // Serie de 4 turnos escribe 4 appointments + 4 bookedSlots + 1 student update en 1 único batch.commit()
     engine.resetMetrics();

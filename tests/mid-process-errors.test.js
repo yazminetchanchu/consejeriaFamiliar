@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARG_TZ, defaultRules, toUtc, addDays, parts } from '../src/domain.js';
+import { ARG_TZ, toUtc, addDays, parts } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 import {
   createMockFirebaseEngine,
   loadFirebaseModule,
@@ -50,8 +51,8 @@ test('Errores en medio de proceso 1: fallo de red/permisos en transacción de re
   }
 });
 
-test('Errores en medio de proceso 2: persistCandidateRules revierte state.rules y localStorage si falla saveClinicRules', async () => {
-  const initialRules = defaultRules();
+test('Errores en medio de proceso 2: persistCandidateRules no muta state.rules ni guarda caché local si falla saveClinicRules', async () => {
+  const initialRules = makeTestRules();
   const engine = createMockFirebaseEngine({
     initialData: {
       config: { rules: initialRules },
@@ -78,10 +79,9 @@ test('Errores en medio de proceso 2: persistCandidateRules revierte state.rules 
     const ok = await h.app.persistCandidateRules(candidate, 'Guardado');
 
     assert.equal(ok, false);
-    assert.equal(h.app.state.rules.duration, beforeDuration, 'Debe revertir duration al valor anterior');
-    assert.deepEqual(h.app.state.rules.blocked, [], 'Debe revertir blocked al valor anterior');
-    const cached = JSON.parse(h.localStorage.getItem('flavia_rules_v1'));
-    assert.equal(cached.duration, beforeDuration, 'Debe revertir también la caché en localStorage');
+    assert.equal(h.app.state.rules.duration, beforeDuration, 'Debe mantener duration de la BD sin cambios');
+    assert.deepEqual(h.app.state.rules.blocked, [], 'Debe mantener blocked de la BD sin cambios');
+    assert.equal(h.localStorage.getItem('flavia_rules_v1'), null, 'No debe guardar caché local de reglas');
     assert.ok(h.toasts.some((t) => /permisos/i.test(t.msg)));
   } finally {
     h.cleanup();
@@ -94,7 +94,7 @@ test('Errores en medio de proceso 3: applyCancelFlow revierte estado, notas, isL
   const f2 = futureIso(11, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -162,7 +162,7 @@ test('Errores en medio de proceso 4: applyCambiarTurno revierte fecha/hora/tz y 
   const newSlot = futureIso(6, '15:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -217,7 +217,7 @@ test('Errores en medio de proceso 5: confirmStudentBooking falla al escribir bat
   const slot = futureIso(5, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -275,7 +275,7 @@ test('Errores en medio de proceso 5: confirmStudentBooking falla al escribir bat
 test('Errores en medio de proceso 6: rollbacks de saveStudentProfile, saveAdminNotes, saveAdminStudentData y toggleAltaAlumno', async () => {
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: {
@@ -345,7 +345,7 @@ test('Errores en medio de proceso 6: rollbacks de saveStudentProfile, saveAdminN
 test('Errores en medio de proceso 7: fallback offline de getFreshDoc/getFreshDocs, errores en onSnapshot inicial y unsub que lanza', async () => {
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -392,7 +392,7 @@ test('Errores en medio de proceso 7: fallback offline de getFreshDoc/getFreshDoc
   // Listener que falla en la hidratación inicial NO debe dejar state.loading congelado en true
   const engineErr = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_err: {
           uid: 'stu_err',
@@ -441,7 +441,7 @@ test('Errores en medio de proceso 8: localStorage corrupto/QuotaExceeded, fallba
   const slot = futureIso(5, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: { uid: 'stu_1', dni: '33111222', firstName: 'Lucía', lastName: 'Gómez', email: 'l@m.com', birthDate: '1990-01-01', residenceTz: ARG_TZ, processStatus: 'Activo' }
@@ -480,8 +480,9 @@ test('Errores en medio de proceso 8: localStorage corrupto/QuotaExceeded, fallba
 
   try {
     await h.flushMicrotasks();
-    // Arranca sin caerse pese a localStorage corrupto y QuotaExceededError
+    // Arranca sin caerse pese a localStorage corrupto y QuotaExceededError, y carga reglas desde la BD
     assert.equal(h.app.state.rules.duration, 50);
+    assert.equal(h.localStorage.getItem('flavia_rules_v1'), null);
 
     // Hidratar admin y poblar turno en memoria
     await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'admin@mail.com' });
@@ -489,7 +490,7 @@ test('Errores en medio de proceso 8: localStorage corrupto/QuotaExceeded, fallba
 
     // Aunque fetchFutureActiveAppointments falle, proposeRulesChange usa state.appts y advierte del conflicto
     await h.app.proposeRulesChange(
-      { ...defaultRules(), blocked: [slot.dateStr] },
+      { ...makeTestRules(), blocked: [slot.dateStr] },
       { changeTitle: `Bloquear ${slot.dateStr}`, successMsg: 'Ok' }
     );
     assert.equal(h.app.getActiveModal().type, 'rulesImpact');

@@ -1,5 +1,4 @@
 export const ARG_TZ = 'America/Argentina/Buenos_Aires';
-export const DEFAULT_WHATSAPP = '5491100000000';
 export const MAX_WEEKLY_BLOCKS = 8;
 export const MAX_BLOCKED_DATES = 60;
 export const MAX_COUNTRIES = 60;
@@ -12,19 +11,7 @@ export const RULE_CONFLICT_LABELS = {
   outside_hours: 'Fuera de horario actual'
 };
 
-export const COUNTRIES = [
-  { name: 'Argentina', short: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
-  { name: 'España', short: 'España', tz: 'Europe/Madrid' },
-  { name: 'México', short: 'México', tz: 'America/Mexico_City' },
-  { name: 'Estados Unidos', short: 'Estados Unidos', tz: 'America/New_York' },
-  { name: 'Chile', short: 'Chile', tz: 'America/Santiago' },
-  { name: 'Colombia', short: 'Colombia', tz: 'America/Bogota' },
-  { name: 'Uruguay', short: 'Uruguay', tz: 'America/Montevideo' },
-  { name: 'Reino Unido', short: 'Reino Unido', tz: 'Europe/London' },
-  { name: 'Australia', short: 'Australia', tz: 'Australia/Sydney' }
-];
-
-// Catálogo maestro de países (1 entrada por país, sin duplicados de país ni zona horaria)
+// Catálogo maestro de países (referencia ISO/IANA para selección; no son datos preestablecidos)
 export const COUNTRY_CATALOG = [
   { name: 'Alemania', tz: 'Europe/Berlin' },
   { name: 'Argentina', tz: 'America/Argentina/Buenos_Aires' },
@@ -108,12 +95,12 @@ export function isValidIanaTz(tz) {
 }
 
 export function normalizeCountriesList(list, maxCount = MAX_COUNTRIES) {
-  const source = Array.isArray(list) && list.length > 0 ? list : COUNTRIES;
+  if (!Array.isArray(list) || list.length === 0) return [];
   const seenNames = new Set();
   const seenTzs = new Set();
   const out = [];
 
-  for (const item of source) {
+  for (const item of list) {
     const rawName = String(item?.name || '').trim().replace(/\s+/g, ' ');
     const tz = String(item?.tz || '').trim();
     if (rawName.length < 2 || rawName.length > 60) continue;
@@ -125,18 +112,6 @@ export function normalizeCountriesList(list, maxCount = MAX_COUNTRIES) {
     seenTzs.add(tzKey);
     out.push({ name: rawName, short: rawName, tz });
     if (out.length >= maxCount) break;
-  }
-
-  // Asegurar que Argentina (zona base del consultorio) siempre esté presente
-  const argKey = ARG_TZ.toLowerCase();
-  if (!seenTzs.has(argKey)) {
-    const argEntry = { name: 'Argentina', short: 'Argentina', tz: ARG_TZ };
-    if (seenNames.has(normalizeCountryKey('Argentina'))) {
-      const idx = out.findIndex((c) => normalizeCountryKey(c.name) === normalizeCountryKey('Argentina'));
-      if (idx >= 0) out.splice(idx, 1);
-    }
-    out.unshift(argEntry);
-    if (out.length > maxCount) out.length = maxCount;
   }
 
   return out;
@@ -186,9 +161,6 @@ export function addCountryToList(list, candidate, maxCount = MAX_COUNTRIES) {
 
 export function removeCountryFromList(list, tz) {
   const cleanTz = String(tz || '').trim();
-  if (cleanTz === ARG_TZ) {
-    return { ok: false, error: 'Argentina es la zona base del consultorio y no puede eliminarse.' };
-  }
   const current = normalizeCountriesList(list);
   const next = current.filter((c) => c.tz !== cleanTz);
   if (next.length === current.length) {
@@ -207,10 +179,12 @@ export const DAYS_NAME = {
   0: 'Domingo'
 };
 
-export const meta = (tz, countries = COUNTRIES) => {
-  const list = Array.isArray(countries) && countries.length > 0 ? countries : COUNTRIES;
+export const meta = (tz, countries = []) => {
+  const list = Array.isArray(countries) ? countries : [];
   const found = list.find((c) => c.tz === tz);
   if (found) return { name: found.name, short: found.short || found.name, tz: found.tz };
+  const catalogFound = COUNTRY_CATALOG.find((c) => c.tz === tz);
+  if (catalogFound) return { name: catalogFound.name, short: catalogFound.name, tz: catalogFound.tz };
   const fallbackShort = String(tz || '').split('/').pop() || tz;
   return { name: fallbackShort || tz, short: fallbackShort, tz };
 };
@@ -229,29 +203,68 @@ export const isValidDni = (val) => {
   return dni.length >= 6 && dni.length <= 15;
 };
 export const isValidEmail = (em) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(em || '').trim());
-export const fullName = (s) => (s ? `${s.firstName || ''} ${s.lastName || ''}`.trim() || 'Alumno' : 'Alumno');
+export const fullName = (s) => (s ? `${s.firstName || ''} ${s.lastName || ''}`.trim() || 'Consultante' : 'Consultante');
 
-export function defaultRules() {
+export function emptyRules() {
   return {
-    duration: 50,
-    buffer: 10,
-    minHours: 12,
-    maxDays: 45,
-    defaultFixedCount: 4,
-    allowStudentFixed: true,
-    whatsappNumber: DEFAULT_WHATSAPP,
+    duration: null,
+    buffer: null,
+    minHours: null,
+    maxDays: null,
+    defaultFixedCount: null,
+    allowStudentFixed: false,
+    whatsappNumber: '',
     blocked: [],
-    countries: COUNTRIES.map((c) => ({ name: c.name, short: c.name, tz: c.tz })),
+    countries: [],
     weekly: {
-      1: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '19:00' }] },
-      2: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '18:00' }] },
-      3: { on: true, blocks: [{ start: '09:00', end: '13:00' }, { start: '15:00', end: '19:00' }] },
-      4: { on: true, blocks: [{ start: '10:00', end: '14:00' }, { start: '18:00', end: '23:00' }] },
-      5: { on: true, blocks: [{ start: '09:00', end: '14:00' }] },
-      6: { on: false, blocks: [{ start: '10:00', end: '13:00' }] },
-      0: { on: false, blocks: [] }
+      0: { on: false, blocks: [] },
+      1: { on: false, blocks: [] },
+      2: { on: false, blocks: [] },
+      3: { on: false, blocks: [] },
+      4: { on: false, blocks: [] },
+      5: { on: false, blocks: [] },
+      6: { on: false, blocks: [] }
     }
   };
+}
+
+export function validateRulesForSave(rules) {
+  if (!rules || typeof rules !== 'object') {
+    return { ok: false, missing: ['configuración'], error: 'Completa la configuración antes de guardar.' };
+  }
+  const missing = [];
+  const dur = rules.duration === null || rules.duration === '' ? NaN : Number(rules.duration);
+  if (!Number.isFinite(dur) || Math.round(dur) < 15 || Math.round(dur) > 180) {
+    missing.push('duración (15 a 180 min)');
+  }
+  const buf = rules.buffer === null || rules.buffer === '' ? NaN : Number(rules.buffer);
+  if (!Number.isFinite(buf) || Math.round(buf) < 0 || Math.round(buf) > 60) {
+    missing.push('descanso (0 a 60 min)');
+  }
+  const minH = rules.minHours === null || rules.minHours === '' ? NaN : Number(rules.minHours);
+  if (!Number.isFinite(minH) || Math.round(minH) < 0 || Math.round(minH) > 168) {
+    missing.push('anticipación mínima (0 a 168 hs)');
+  }
+  const maxD = rules.maxDays === null || rules.maxDays === '' ? NaN : Number(rules.maxDays);
+  if (!Number.isFinite(maxD) || Math.round(maxD) < 1 || Math.round(maxD) > 365) {
+    missing.push('días habilitados a futuro (1 a 365)');
+  }
+  const fixedCnt = rules.defaultFixedCount === null || rules.defaultFixedCount === '' ? NaN : Number(rules.defaultFixedCount);
+  if (!Number.isFinite(fixedCnt) || Math.round(fixedCnt) < 2 || Math.round(fixedCnt) > 24) {
+    missing.push('sesiones en serie fija (2 a 24)');
+  }
+  const wa = String(rules.whatsappNumber || '').replace(/\D/g, '');
+  if (wa.length < 8 || wa.length > 15) {
+    missing.push('número de WhatsApp (8 a 15 dígitos)');
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      missing,
+      error: `Completa antes de guardar: ${missing.join(', ')}.`
+    };
+  }
+  return { ok: true, missing: [], error: null };
 }
 
 // --- Cachés de Intl.DateTimeFormat para evitar instanciaciones costosas ---
@@ -500,13 +513,28 @@ export function getFreeSlotsFor({
   now = new Date()
 }) {
   const r = rules;
-  const step = r.duration + r.buffer;
-  if (step <= 0 || r.duration <= 0) return [];
+  if (!r || !r.weekly || !targetTz) return [];
+  const duration = Number(r.duration);
+  const buffer = Number(r.buffer);
+  const minHours = Number(r.minHours);
+  const maxDays = Number(r.maxDays);
+  if (
+    !Number.isFinite(duration) ||
+    !Number.isFinite(buffer) ||
+    !Number.isFinite(minHours) ||
+    !Number.isFinite(maxDays) ||
+    duration <= 0 ||
+    maxDays <= 0
+  ) {
+    return [];
+  }
+  const step = duration + buffer;
+  if (step <= 0) return [];
   const nowMs = now.getTime();
-  const noticeMs = checkMinHours ? r.minHours * 3600000 : Math.min(r.minHours * 3600000, 1800000);
+  const noticeMs = checkMinHours ? minHours * 3600000 : Math.min(minHours * 3600000, 1800000);
   const minMs = nowMs + noticeMs;
-  const maxMs = nowMs + r.maxDays * 86400000;
-  const durMs = r.duration * 60000;
+  const maxMs = nowMs + maxDays * 86400000;
+  const durMs = duration * 60000;
   const today = parts(now, ARG_TZ).date;
   const blockedSet = new Set(r.blocked || []);
   const sameTz = targetTz === ARG_TZ;
@@ -528,7 +556,7 @@ export function getFreeSlotsFor({
   const list = [];
   const seenStarts = new Set();
 
-  for (let i = 0; i <= r.maxDays + 1; i++) {
+  for (let i = 0; i <= maxDays + 1; i++) {
     const dStr = addDays(today, i, ARG_TZ);
     if (blockedSet.has(dStr)) continue;
     const dow = getDowInTz(dStr, ARG_TZ);
@@ -542,7 +570,7 @@ export function getFreeSlotsFor({
       const startMin = toM(b.start);
       const endMin = toM(b.end);
       if (startMin >= endMin) continue;
-      for (let m = startMin; m + r.duration <= endMin; m += step) {
+      for (let m = startMin; m + duration <= endMin; m += step) {
         const sUtc = toUtc(dStr, toH(m), ARG_TZ);
         const sMs = sUtc.getTime();
         if (sMs < minMs || sMs > maxMs) continue;
@@ -587,8 +615,11 @@ export function getFreeSlotsFor({
  * Builds candidate occurrences for a single or recurring (weekly/biweekly) session series.
  */
 export function buildSeriesOccurrencesFor({ rules, startUtc, modality, count, slotSource = [], targetTz = ARG_TZ }) {
+  const duration = Number(rules?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) return [];
+  const blockedList = Array.isArray(rules?.blocked) ? rules.blocked : [];
   if (modality === 'suelta') {
-    const endIso = new Date(new Date(startUtc).getTime() + rules.duration * 60000).toISOString();
+    const endIso = new Date(new Date(startUtc).getTime() + duration * 60000).toISOString();
     const pA = parts(startUtc, ARG_TZ);
     const pC = parts(startUtc, targetTz);
     return [
@@ -600,7 +631,7 @@ export function buildSeriesOccurrencesFor({ rules, startUtc, modality, count, sl
         start: startUtc,
         end: endIso,
         conflict: hasOverlap(startUtc, endIso, null, slotSource),
-        blocked: rules.blocked.includes(pA.date)
+        blocked: blockedList.includes(pA.date)
       }
     ];
   }
@@ -610,7 +641,7 @@ export function buildSeriesOccurrencesFor({ rules, startUtc, modality, count, sl
   for (let i = 0; i < count; i++) {
     const dStr = addDays(pArg.date, i * stepDays, ARG_TZ);
     const sUtc = toUtc(dStr, pArg.time, ARG_TZ);
-    const eUtc = new Date(sUtc.getTime() + rules.duration * 60000);
+    const eUtc = new Date(sUtc.getTime() + duration * 60000);
     const pC = parts(sUtc, targetTz);
     res.push({
       dateStr: dStr,
@@ -619,7 +650,7 @@ export function buildSeriesOccurrencesFor({ rules, startUtc, modality, count, sl
       argTime: pArg.time,
       start: sUtc.toISOString(),
       end: eUtc.toISOString(),
-      blocked: rules.blocked.includes(dStr),
+      blocked: blockedList.includes(dStr),
       conflict: hasOverlap(sUtc.toISOString(), eUtc.toISOString(), null, slotSource)
     });
   }
@@ -668,8 +699,8 @@ export function evaluateCancellationPlan({ appts, targetAppt, scope = 'one', isL
 
 // --- WhatsApp, Google Calendar e ICS ---
 export function getCleanWhatsAppNumber(rules) {
-  const digits = String(rules?.whatsappNumber || DEFAULT_WHATSAPP).replace(/\D/g, '');
-  return digits || DEFAULT_WHATSAPP;
+  const digits = String(rules?.whatsappNumber || '').replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15 ? digits : '';
 }
 
 export function buildWhatsAppReminderTextFor({ appt, student, fallbackTz = ARG_TZ }) {
@@ -683,9 +714,10 @@ export function buildWhatsAppReminderTextFor({ appt, student, fallbackTz = ARG_T
 }
 
 export function buildWhatsAppReminderUrlFor({ appt, student, rules, fallbackTz = ARG_TZ }) {
-  if (!appt) return '#';
+  const cleanNum = getCleanWhatsAppNumber(rules);
+  if (!appt || !cleanNum) return '#';
   const text = buildWhatsAppReminderTextFor({ appt, student, fallbackTz });
-  return `https://wa.me/${getCleanWhatsAppNumber(rules)}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${cleanNum}?text=${encodeURIComponent(text)}`;
 }
 
 export function toCalUtc(iso) {
@@ -716,7 +748,7 @@ function escapeIcsText(str) {
 /**
  * Generates an RFC 5545 .ics calendar file for Apple Calendar, Outlook, and mobile calendars.
  */
-export function buildIcsContent({ appt, student, now = new Date(), countries = COUNTRIES }) {
+export function buildIcsContent({ appt, student, now = new Date(), countries = [] }) {
   if (!appt) return '';
   const tz = appt.tz || ARG_TZ;
   const pA = parts(appt.start, ARG_TZ);
@@ -724,7 +756,7 @@ export function buildIcsContent({ appt, student, now = new Date(), countries = C
   const uid = `${appt.id || 'turno'}@licflavia.online`;
   const summary = 'Sesión de Consejería Familiar · Lic. Flavia';
   const detailsParts = [
-    student ? `Paciente/Alumno: ${fullName(student)}` : null,
+    student ? `Consultante: ${fullName(student)}` : null,
     `Horario local (${meta(tz, countries).short}): ${pC.time} hs`,
     tz !== ARG_TZ ? `Referencia Argentina: ${pA.time} hs` : null,
     appt.modality === 'fija' ? `Modalidad: Fija ${appt.recurrence || ''}`.trim() : 'Modalidad: Sesión suelta',
@@ -759,7 +791,7 @@ export function buildIcsContent({ appt, student, now = new Date(), countries = C
 /**
  * Filters students by search query (name, DNI, email, country) and process status ('all' | 'Activo' | 'Alta').
  */
-export function filterStudentsList(students, { query = '', status = 'all', countries = COUNTRIES } = {}) {
+export function filterStudentsList(students, { query = '', status = 'all', countries = [] } = {}) {
   const q = String(query || '').trim().toLowerCase();
   return students.filter((s) => {
     if (status && status !== 'all' && s.processStatus !== status) return false;
@@ -808,7 +840,7 @@ export function computeAdminSummary({ students = [], appts = [], now = new Date(
 /**
  * Builds a clean plain-text daily agenda summary for copying or sending to WhatsApp.
  */
-export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = [], countries = COUNTRIES }) {
+export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = [], countries = [] }) {
   const dayActive = appts
     .filter((a) => a.status !== 'Cancelado' && parts(a.start, ARG_TZ).date === dateStr)
     .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
@@ -843,6 +875,7 @@ export function hasWeeklyBlockOverlap(blocks, candidate, ignoreIdx = -1) {
  * without mutating live state.
  */
 export function cloneRules(rules) {
+  if (!rules || typeof rules !== 'object') return emptyRules();
   const weekly = {};
   for (let d = 0; d <= 6; d++) {
     const src = rules?.weekly?.[d] || rules?.weekly?.[String(d)] || { on: false, blocks: [] };
@@ -854,9 +887,10 @@ export function cloneRules(rules) {
     };
   }
   return {
+    ...emptyRules(),
     ...rules,
     blocked: Array.isArray(rules?.blocked) ? [...rules.blocked] : [],
-    countries: normalizeCountriesList(rules?.countries),
+    countries: normalizeCountriesList(rules?.countries, MAX_COUNTRIES),
     weekly
   };
 }
@@ -962,7 +996,7 @@ export function findAffectedAppointmentsForRulesChange({
 }) {
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const studentById = new Map(students.map((s) => [s.id, s]));
-  const activeCountries = countries || nextRules?.countries || currentRules?.countries || COUNTRIES;
+  const activeCountries = countries || nextRules?.countries || currentRules?.countries || [];
 
   const futureActive = (Array.isArray(appts) ? appts : [])
     .filter((a) => isFutureActive(a, nowMs))
@@ -982,7 +1016,7 @@ export function findAffectedAppointmentsForRulesChange({
       appt,
       id: appt.id,
       studentId: appt.studentId,
-      studentName: student ? fullName(student) : 'Alumno',
+      studentName: student ? fullName(student) : 'Consultante',
       countryShort: meta(tz, activeCountries).short,
       tz,
       cliDate: pCli.date,

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARG_TZ, defaultRules, toUtc, addDays, parts } from '../src/domain.js';
+import { ARG_TZ, toUtc, addDays, parts } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 import {
   createMockFirebaseEngine,
   loadFirebaseModule,
@@ -20,7 +21,7 @@ test('Carrera 1: Cambio rápido de sesión (_sessionEpoch) descarta callbacks ta
   const slowAdminCheck = createDeferred();
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { uid_admin: { active: true } },
       students: {
         uid_stu: {
@@ -37,7 +38,7 @@ test('Carrera 1: Cambio rápido de sesión (_sessionEpoch) descarta callbacks ta
     }
   });
 
-  engine.hooks.beforeGetDoc = async ({ ref }) => {
+  engine.hooks.beforeGetDocFromServer = async ({ ref }) => {
     if (ref.col === 'admins' && ref.id === 'uid_admin') {
       await slowAdminCheck.promise;
     }
@@ -78,7 +79,7 @@ test('Carrera 2: Doble reserva concurrente entre dos alumnos se detiene con lect
   const slot = futureIsoSlot(7, '11:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -140,7 +141,7 @@ test('Carrera 3: Doble clic simultáneo en confirmar turno (student y admin) eje
   const gate = createDeferred();
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -192,7 +193,7 @@ test('Carrera 4: Doble clic simultáneo en saveAdminAgendar respeta candado _sav
   const gate = createDeferred();
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: {
@@ -262,7 +263,7 @@ test('Carrera 5: Serie fija con ocupación concurrente parcial reserva solo libr
 
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: { ...defaultRules(), defaultFixedCount: 4, allowStudentFixed: true } },
+      config: { rules: { ...makeTestRules(), defaultFixedCount: 4, allowStudentFixed: true } },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -355,7 +356,7 @@ test('Carrera 6: Registro simultáneo de DNI duplicado en transacción revierte 
 test('Carrera 7: _registering bloquea onAuthStateChanged prematuro durante alta para no marcar cuenta como orphan', async () => {
   const txGate = createDeferred();
   const engine = createMockFirebaseEngine({
-    initialData: { config: { rules: defaultRules() } }
+    initialData: { config: { rules: makeTestRules() } }
   });
 
   engine.hooks.beforeRunTransaction = async () => {
@@ -411,7 +412,7 @@ test('Carrera 8: Snapshot en vivo limpia bookingSlot / cierra modal / borra reci
 
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       students: {
         stu_1: {
           uid: 'stu_1',
@@ -471,7 +472,7 @@ test('Carrera 9: Render diferido mientras el usuario edita un campo + deduplicac
   const rulesGate = createDeferred();
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: {
@@ -537,7 +538,7 @@ test('Carrera 10: proposeRulesChange consulta turnos frescos del servidor antes 
   const slot = futureIsoSlot(5, '10:00');
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { active: true } },
       students: {
         stu_1: {
@@ -580,7 +581,7 @@ test('Carrera 10: proposeRulesChange consulta turnos frescos del servidor antes 
     await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'admin@mail.com' });
     assert.equal(h.app.state.appts.length, 0);
 
-    const candidate = { ...defaultRules(), blocked: [slot.dateStr] };
+    const candidate = { ...makeTestRules(), blocked: [slot.dateStr] };
     engine.resetMetrics();
 
     await h.app.proposeRulesChange(candidate, {

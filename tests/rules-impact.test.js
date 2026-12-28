@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {
   ARG_TZ,
   MAX_BLOCKED_DATES,
-  defaultRules,
   toUtc,
   cloneRules,
   purgePastBlockedDates,
   evaluateAppointmentAgainstRules,
   findAffectedAppointmentsForRulesChange
 } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 
 const mkAppt = (id, dateStr, startTime, durationMin, extra = {}) => {
   const s = toUtc(dateStr, startTime, ARG_TZ);
@@ -34,7 +34,7 @@ const STUDENTS = [
 ];
 
 test('Escenario 1: Bloquear un día detecta futuros activos (sueltos + serie fija) y excluye pasados/cancelados/asistidos', () => {
-  const currentRules = defaultRules();
+  const currentRules = makeTestRules();
   const nextRules = cloneRules(currentRules);
   nextRules.blocked.push('2026-07-08'); // Miércoles
 
@@ -68,7 +68,7 @@ test('Escenario 1: Bloquear un día detecta futuros activos (sueltos + serie fij
 });
 
 test('Escenario 2: Desactivar un día semanal detecta múltiples fechas futuras y ocurrencias de series fijas de ese dow', () => {
-  const currentRules = defaultRules();
+  const currentRules = makeTestRules();
   const nextRules = cloneRules(currentRules);
   nextRules.weekly[1].on = false; // Desactivar Lunes
 
@@ -93,7 +93,7 @@ test('Escenario 2: Desactivar un día semanal detecta múltiples fechas futuras 
 });
 
 test('Escenario 3: Achicar franja 09:00-19:00 a 09:00-17:00 detecta exceso de fin y respeta turnos dentro del nuevo rango', () => {
-  const currentRules = defaultRules();
+  const currentRules = makeTestRules();
   currentRules.weekly[3] = { on: true, blocks: [{ start: '09:00', end: '19:00' }] };
 
   const nextRules = cloneRules(currentRules);
@@ -120,7 +120,7 @@ test('Escenario 3: Achicar franja 09:00-19:00 a 09:00-17:00 detecta exceso de fi
 });
 
 test('Escenario 3b: Eliminar un bloque horario completo detecta todos los turnos futuros de esa franja', () => {
-  const currentRules = defaultRules();
+  const currentRules = makeTestRules();
   // Lunes tiene 09:00-13:00 y 15:00-19:00
   const nextRules = cloneRules(currentRules);
   nextRules.weekly[1].blocks.splice(1, 1); // Quitamos 15:00-19:00
@@ -138,7 +138,7 @@ test('Escenario 3b: Eliminar un bloque horario completo detecta todos los turnos
 });
 
 test('Delta incremental: un turno ya fuera de horario en otro día no genera falso positivo, pero sí reaparece si cambia de motivo', () => {
-  const currentRules = defaultRules();
+  const currentRules = makeTestRules();
   currentRules.weekly[1] = { on: true, blocks: [{ start: '09:00', end: '17:00' }] };
   const now = toUtc('2026-07-06', '08:00', ARG_TZ);
 
@@ -172,7 +172,7 @@ test('Delta incremental: un turno ya fuera de horario en otro día no genera fal
 });
 
 test('Cruce de día en zona extranjera y sesión que termina exactamente a las 24:00 Argentina', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.weekly[4] = { on: true, blocks: [{ start: '18:00', end: '24:00' }] }; // Jueves
   // Jueves 23:10-00:00 Arg = Viernes 04:10-05:00 Madrid (verano UTC+2)
   const lateAppt = mkAppt('late_thu', '2026-07-09', '23:10', 50, { tz: 'Europe/Madrid' });

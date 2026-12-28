@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import {
   ARG_TZ,
-  COUNTRIES,
-  defaultRules,
   toUtc,
   addDays,
   fmtDate,
@@ -14,6 +12,7 @@ import {
   filterStudentsList,
   computeAdminSummary
 } from '../src/domain.js';
+import { makeTestRules, TEST_COUNTRIES } from './helpers/test-fixtures.js';
 import {
   createMockFirebaseEngine,
   loadFirebaseModule,
@@ -22,7 +21,7 @@ import {
 } from './helpers/runtime-harness.js';
 
 test('Rendimiento: getFreeSlotsFor en horizonte anual (365 días, 8 bloques/día, 500 turnos ocupados, zona extranjera)', () => {
-  const rules = defaultRules();
+  const rules = makeTestRules();
   rules.duration = 50;
   rules.buffer = 10;
   rules.minHours = 12;
@@ -119,7 +118,7 @@ test('Rendimiento: análisis de impacto, filtrado de 500 alumnos y métricas sob
     lastName: `Apellido${i}`,
     dni: String(20000000 + i),
     email: `user${i}@example.com`,
-    residenceTz: COUNTRIES[i % COUNTRIES.length].tz,
+    residenceTz: TEST_COUNTRIES[i % TEST_COUNTRIES.length].tz,
     processStatus: i % 5 === 0 ? 'Alta' : 'Activo',
     notes: i % 7 === 0 ? 'Horario nocturno especial' : ''
   }));
@@ -142,8 +141,8 @@ test('Rendimiento: análisis de impacto, filtrado de 500 alumnos y métricas sob
     };
   });
 
-  const currentRules = defaultRules();
-  const nextRules = defaultRules();
+  const currentRules = makeTestRules();
+  const nextRules = makeTestRules();
   nextRules.weekly[1].on = false;
 
   const t0 = performance.now();
@@ -159,7 +158,9 @@ test('Rendimiento: análisis de impacto, filtrado de 500 alumnos y métricas sob
 });
 
 test('Rendimiento app.js: memoización de getFreeSlots, invalidación, límite <=24 y batching de scheduleLiveRender', async () => {
-  const engine = createMockFirebaseEngine();
+  const engine = createMockFirebaseEngine({
+    initialData: { config: { rules: makeTestRules() } }
+  });
   const { mod: fb, cleanup: cleanupFb } = await loadFirebaseModule({ engine });
   const h = await loadAppModule({ backend: fb, manualRaf: true });
 
@@ -178,7 +179,7 @@ test('Rendimiento app.js: memoización de getFreeSlots, invalidación, límite <
 
     // 3) Límite acotado de _slotsMemo (<= 25 entradas tras 35 claves distintas)
     for (let i = 0; i < 35; i++) {
-      h.app.getFreeSlots(COUNTRIES[i % COUNTRIES.length].tz, `ex_${i}`, i % 2 === 0);
+      h.app.getFreeSlots(TEST_COUNTRIES[i % TEST_COUNTRIES.length].tz, `ex_${i}`, i % 2 === 0);
     }
     assert.ok(h.app.getSlotsMemoSize() <= 24, `_slotsMemo superó el límite de 24: ${h.app.getSlotsMemoSize()}`);
 

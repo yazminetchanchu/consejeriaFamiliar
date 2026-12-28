@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ARG_TZ,
-  defaultRules,
   toUtc,
   normalizeDni,
   isValidDni,
@@ -19,6 +18,7 @@ import {
   computeAdminSummary,
   buildDailyAgendaSummaryText
 } from '../src/domain.js';
+import { makeTestRules } from './helpers/test-fixtures.js';
 import { createMockFirebaseEngine, loadFirebaseModule, loadAppModule } from './helpers/runtime-harness.js';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,6 +75,7 @@ test('Objetivo 4: Recordatorios de WhatsApp, Google Calendar y archivo .ics para
   assert.match(ics, /DTSTART:20260715T180000Z/);
   assert.match(ics, /DTEND:20260715T185000Z/);
   assert.match(ics, /TRIGGER:-PT30M/);
+  assert.match(ics, /Consultante: Lucía Gómez/);
   assert.match(ics, /Tema familiar\\, parte 1\\; seguimiento/);
 });
 
@@ -125,7 +126,7 @@ test('Objetivo 4: Confirmar turno abre WhatsApp automáticamente con pre-apertur
   // Pre-apertura síncrona antes del await de confirmación, apertura automática al confirmar y cierre si falla
   assert.match(
     appSrc,
-    /async function confirmStudentBooking\([\s\S]*?waWindow = prepareWhatsAppWindow\(\);[\s\S]*?await getBackend\(\)[\s\S]*?if \(confirmedAppt\) \{\s*openWhatsAppReminderAuto\(confirmedAppt, waWindow\);\s*\} else \{\s*closePreparedWhatsAppWindow\(waWindow\);\s*\}/
+    /async function confirmStudentBooking\([\s\S]*?waWindow = getWhatsAppNumber\(\) \? prepareWhatsAppWindow\(\) : null;[\s\S]*?await getBackend\(\)[\s\S]*?if \(confirmedAppt && getWhatsAppNumber\(\)\) \{\s*openWhatsAppReminderAuto\(confirmedAppt, waWindow\);\s*\} else \{\s*closePreparedWhatsAppWindow\(waWindow\);\s*\}/
   );
 
   // Redirección limpia de la pestaña preparada y fallback al modal solo si el navegador bloquea la apertura
@@ -139,7 +140,7 @@ test('Navegación mobile: panel fijo inferior con las 3 secciones para alumno y 
 
   const engine = createMockFirebaseEngine({
     initialData: {
-      config: { rules: defaultRules() },
+      config: { rules: makeTestRules() },
       admins: { adm_1: { role: 'admin' } },
       students: {
         stu_1: {
@@ -197,7 +198,7 @@ test('Navegación mobile: panel fijo inferior con las 3 secciones para alumno y 
     assert.equal(h.app.state.receipt, null);
     assert.equal(h.app.state.studentTab, 'my');
 
-    // Sesión administración: panel fijo inferior fuera de <main> con Agenda, Alumnos y Horarios
+    // Sesión administración: panel fijo inferior fuera de <main> con Agenda, Consultantes y Horarios
     await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'flavia@mail.com' });
     html = h.appEl.innerHTML;
     assert.equal(h.document.body.classList.contains('has-mobile-nav'), true);
@@ -205,7 +206,7 @@ test('Navegación mobile: panel fijo inferior con las 3 secciones para alumno y 
     assert.match(html, /class="hidden sm:flex gap-1/);
     const admBottomNav = html.slice(html.indexOf('id="mobile-bottom-nav"'));
     assert.match(admBottomNav, /setAdminTab\('agenda'\)[\s\S]*Agenda/);
-    assert.match(admBottomNav, /setAdminTab\('patients'\)[\s\S]*Alumnos/);
+    assert.match(admBottomNav, /setAdminTab\('patients'\)[\s\S]*Consultantes/);
     assert.match(admBottomNav, /setAdminTab\('settings'\)[\s\S]*Horarios/);
 
     // Al cerrar sesión se quita el panel y la clase del body

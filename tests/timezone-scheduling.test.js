@@ -70,7 +70,8 @@ test('Objetivo 1: addDays respeta cambios de mes, año y metadatos de país', ()
   assert.equal(addDays('2026-03-01', -1, ARG_TZ), '2026-02-28');
 
   assert.equal(meta('Europe/Madrid').short, 'España');
-  assert.equal(meta('Asia/Tokyo').short, 'Tokyo');
+  assert.equal(meta('Asia/Tokyo').short, 'Japón');
+  assert.equal(meta('Pacific/Fiji').short, 'Fiji');
 
   const chip = fmtDayChip('2026-07-15', ARG_TZ);
   assert.equal(chip.day, '15');
