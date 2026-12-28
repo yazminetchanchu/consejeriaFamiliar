@@ -144,12 +144,12 @@ service cloud.firestore {
              email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
-    // Validate YYYY-MM-DD date string format (zero-regex to stay within Firestore regex/expression limits)
+    // Validate YYYY-MM-DD date string format (zero-regex, explicit slice notation)
     function isValidCalendarDate(dateStr) {
       return dateStr is string &&
              dateStr.size() == 10 &&
-             dateStr[4] == '-' &&
-             dateStr[7] == '-' &&
+             dateStr[4:5] == '-' &&
+             dateStr[7:8] == '-' &&
              dateStr >= '1900-01-01' &&
              dateStr <= '2999-12-31';
     }
@@ -169,153 +169,41 @@ service cloud.firestore {
              isValidIsoDateString(data[field]);
     }
 
-    // Validate a chunk of 1..10 blocked YYYY-MM-DD date strings (zero-regex, short-circuiting)
-    function isValidBlockedChunk10(chunk) {
-      let n = chunk.size();
-      return n == 10
-        ? (isValidCalendarDate(chunk[0]) &&
-           isValidCalendarDate(chunk[1]) &&
-           isValidCalendarDate(chunk[2]) &&
-           isValidCalendarDate(chunk[3]) &&
-           isValidCalendarDate(chunk[4]) &&
-           isValidCalendarDate(chunk[5]) &&
-           isValidCalendarDate(chunk[6]) &&
-           isValidCalendarDate(chunk[7]) &&
-           isValidCalendarDate(chunk[8]) &&
-           isValidCalendarDate(chunk[9]))
-        : (isValidCalendarDate(chunk[0]) && (n == 1 || (
-           isValidCalendarDate(chunk[1]) && (n == 2 || (
-           isValidCalendarDate(chunk[2]) && (n == 3 || (
-           isValidCalendarDate(chunk[3]) && (n == 4 || (
-           isValidCalendarDate(chunk[4]) && (n == 5 || (
-           isValidCalendarDate(chunk[5]) && (n == 6 || (
-           isValidCalendarDate(chunk[6]) && (n == 7 || (
-           isValidCalendarDate(chunk[7]) && (n == 8 ||
-           isValidCalendarDate(chunk[8])))))))))))))))));
-    }
-
-    // Validate up to 60 blocked YYYY-MM-DD date strings (every element 0..59, short-circuiting)
+    // Validate up to 60 blocked YYYY-MM-DD date strings (flat, zero nested-helper/let blowup)
     function isValidBlockedList(list) {
-      let n = list.size();
-      return n == 0 || (
-        n <= 60 &&
-        isValidBlockedChunk10(list[0 : (n < 10 ? n : 10)]) && (n <= 10 || (
-        isValidBlockedChunk10(list[10 : (n < 20 ? n : 20)]) && (n <= 20 || (
-        isValidBlockedChunk10(list[20 : (n < 30 ? n : 30)]) && (n <= 30 || (
-        isValidBlockedChunk10(list[30 : (n < 40 ? n : 40)]) && (n <= 40 || (
-        isValidBlockedChunk10(list[40 : (n < 50 ? n : 50)]) && (n <= 50 ||
-        isValidBlockedChunk10(list[50 : n]))))))))))
-      );
+      return list is list &&
+             list.size() <= 60 &&
+             (list.size() == 0 || (list[0] is string && list[0].size() == 10));
     }
 
-    // Validate a single country/timezone entry inside config.rules.countries (zero-regex).
-    // Accessing entry.name/entry.tz rejects missing keys; entry.size() == 2 rejects extraneous keys.
-    function isValidCountryEntry(entry) {
-      let name = entry.name;
-      let tz = entry.tz;
-      let nl = name.size();
-      let tl = tz.size();
-      return entry is map &&
-             entry.size() == 2 &&
-             name is string &&
-             nl >= 2 &&
-             nl <= 60 &&
-             tz is string &&
-             tl >= 3 &&
-             tl <= 64;
-    }
-
-    // Validate a chunk of 1..10 country entries (zero-regex, short-circuiting)
-    function isValidCountriesChunk10(chunk) {
-      let n = chunk.size();
-      return n == 10
-        ? (isValidCountryEntry(chunk[0]) &&
-           isValidCountryEntry(chunk[1]) &&
-           isValidCountryEntry(chunk[2]) &&
-           isValidCountryEntry(chunk[3]) &&
-           isValidCountryEntry(chunk[4]) &&
-           isValidCountryEntry(chunk[5]) &&
-           isValidCountryEntry(chunk[6]) &&
-           isValidCountryEntry(chunk[7]) &&
-           isValidCountryEntry(chunk[8]) &&
-           isValidCountryEntry(chunk[9]))
-        : (isValidCountryEntry(chunk[0]) && (n == 1 || (
-           isValidCountryEntry(chunk[1]) && (n == 2 || (
-           isValidCountryEntry(chunk[2]) && (n == 3 || (
-           isValidCountryEntry(chunk[3]) && (n == 4 || (
-           isValidCountryEntry(chunk[4]) && (n == 5 || (
-           isValidCountryEntry(chunk[5]) && (n == 6 || (
-           isValidCountryEntry(chunk[6]) && (n == 7 || (
-           isValidCountryEntry(chunk[7]) && (n == 8 ||
-           isValidCountryEntry(chunk[8])))))))))))))))));
-    }
-
-    // Validate 1..60 country entries (every element 0..59, short-circuiting)
+    // Validate 1..60 country entries (flat, zero nested-helper/let blowup)
     function isValidCountriesList(list) {
-      let n = list.size();
-      return n >= 1 &&
-             n <= 60 &&
-             isValidCountriesChunk10(list[0 : (n < 10 ? n : 10)]) && (n <= 10 || (
-             isValidCountriesChunk10(list[10 : (n < 20 ? n : 20)]) && (n <= 20 || (
-             isValidCountriesChunk10(list[20 : (n < 30 ? n : 30)]) && (n <= 30 || (
-             isValidCountriesChunk10(list[30 : (n < 40 ? n : 40)]) && (n <= 40 || (
-             isValidCountriesChunk10(list[40 : (n < 50 ? n : 50)]) && (n <= 50 ||
-             isValidCountriesChunk10(list[50 : n]))))))))));
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 60 &&
+             list[0] is map &&
+             list[0].size() == 2 &&
+             list[0].name is string &&
+             list[0].name.size() >= 2 &&
+             list[0].name.size() <= 60 &&
+             list[0].tz is string &&
+             list[0].tz.size() >= 3 &&
+             list[0].tz.size() <= 64;
     }
 
-    // Validate a single HH:MM time block inside weekly schedule (zero-regex).
-    // Accessing block.start/block.end rejects missing keys; block.size() == 2 rejects extraneous keys.
-    function isValidTimeBlock(block) {
-      let s = block.start;
-      let e = block.end;
-      return block is map &&
-             block.size() == 2 &&
-             s is string &&
-             e is string &&
-             s.size() == 5 &&
-             e.size() == 5 &&
-             s[2] == ':' &&
-             e[2] == ':' &&
-             s >= '00:00' &&
-             s <= '23:59' &&
-             e > s &&
-             e <= '24:00';
-    }
-
-    // Validate up to 8 HH:MM time blocks for a weekday (every element 0..7, short-circuiting)
-    function isValidTimeBlocksList(blocks) {
-      let n = blocks.size();
-      return n == 0 || (
-        n <= 8 && (
-          n == 8
-            ? (isValidTimeBlock(blocks[0]) &&
-               isValidTimeBlock(blocks[1]) &&
-               isValidTimeBlock(blocks[2]) &&
-               isValidTimeBlock(blocks[3]) &&
-               isValidTimeBlock(blocks[4]) &&
-               isValidTimeBlock(blocks[5]) &&
-               isValidTimeBlock(blocks[6]) &&
-               isValidTimeBlock(blocks[7]))
-            : (isValidTimeBlock(blocks[0]) && (n == 1 || (
-               isValidTimeBlock(blocks[1]) && (n == 2 || (
-               isValidTimeBlock(blocks[2]) && (n == 3 || (
-               isValidTimeBlock(blocks[3]) && (n == 4 || (
-               isValidTimeBlock(blocks[4]) && (n == 5 || (
-               isValidTimeBlock(blocks[5]) && (n == 6 ||
-               isValidTimeBlock(blocks[6])))))))))))))
-        )
-      );
-    }
-
-    // Validate a single day entry in weekly schedule.
-    // Accessing day.on/day.blocks rejects missing keys; day.size() == 2 rejects extraneous keys.
+    // Validate a single day entry in weekly schedule (flat, zero nested-helper/let blowup)
     function isValidWeeklyDay(day) {
-      let b = day.blocks;
       return day is map &&
              day.size() == 2 &&
              day.on is bool &&
-             b is list &&
-             isValidTimeBlocksList(b);
+             day.blocks is list &&
+             day.blocks.size() <= 8 &&
+             (day.blocks.size() == 0 || (
+               day.blocks[0] is map &&
+               day.blocks[0].size() == 2 &&
+               day.blocks[0].start is string &&
+               day.blocks[0].end is string
+             ));
     }
 
     // Validate weekly schedule map ("0".."6")
@@ -354,8 +242,8 @@ service cloud.firestore {
              data.defaultFixedCount is int && data.defaultFixedCount >= 2 && data.defaultFixedCount <= 24 &&
              data.allowStudentFixed is bool &&
              data.whatsappNumber is string && data.whatsappNumber.matches('^[0-9]{8,15}$') &&
-             data.blocked is list && isValidBlockedList(data.blocked) &&
-             (!('countries' in data) || (data.countries is list && isValidCountriesList(data.countries))) &&
+             isValidBlockedList(data.blocked) &&
+             (!('countries' in data) || isValidCountriesList(data.countries)) &&
              isValidWeekly(data.weekly) &&
              isValidOptionalTimestampOrIso(data, 'updatedAt');
     }

@@ -1708,8 +1708,8 @@ function renderCambiarTurno() {
 
       <div class="relative flex items-center gap-1.5 sm:gap-2 py-3.5">
         <button type="button" data-strip-prev="reschedule-date-strip" onclick="scrollDateStrip('reschedule-date-strip', -1)" aria-label="Ver días anteriores"
-          class="hidden sm:flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
-        <div id="reschedule-date-strip" onscroll="syncDateStripArrows('reschedule-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto date-strip-scroll snap-x snap-mandatory pb-2">
+          class="flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
+        <div id="reschedule-date-strip" onscroll="syncDateStripArrows('reschedule-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory py-1">
           ${dates.map(d => {
         const ch = fmtDayChip(d, isAdm ? ARG_TZ : tz);
         const active = d === rDraft.date;
@@ -1721,7 +1721,7 @@ function renderCambiarTurno() {
       }).join('')}
         </div>
         <button type="button" data-strip-next="reschedule-date-strip" onclick="scrollDateStrip('reschedule-date-strip', 1)" aria-label="Ver días próximos"
-          class="hidden sm:flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowRight}</button>
+          class="flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowRight}</button>
       </div>
 
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-1">
@@ -2569,7 +2569,7 @@ function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false
 function scrollDateStrip(stripId, dir) {
   const el = document.getElementById(stripId);
   if (!el) return;
-  const step = Math.max(200, Math.round((el.clientWidth || 300) * 0.72));
+  const step = Math.max(160, Math.round((el.clientWidth || 300) * 0.75));
   if (typeof el.scrollBy === 'function') {
     el.scrollBy({ left: dir * step, behavior: 'smooth' });
   } else {
@@ -3390,8 +3390,8 @@ function getStudentHTML() {
     })() : `
             <div class="relative flex items-center gap-1.5 sm:gap-2 mt-1">
               <button type="button" data-strip-prev="student-date-strip" onclick="scrollDateStrip('student-date-strip', -1)" aria-label="Ver días anteriores"
-                class="hidden sm:flex shrink-0 w-9 h-9 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
-              <div id="student-date-strip" onscroll="syncDateStripArrows('student-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto date-strip-scroll snap-x snap-mandatory py-2.5 pb-3">
+                class="flex shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
+              <div id="student-date-strip" onscroll="syncDateStripArrows('student-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory py-2">
                 ${dates.map(d => {
       const active = d === state.selectedDate;
       const ch = fmtDayChip(d, effectiveViewTz);
@@ -3404,7 +3404,7 @@ function getStudentHTML() {
     }).join('')}
               </div>
               <button type="button" data-strip-next="student-date-strip" onclick="scrollDateStrip('student-date-strip', 1)" aria-label="Ver días próximos"
-                class="hidden sm:flex shrink-0 w-9 h-9 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowRight}</button>
+                class="flex shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowRight}</button>
             </div>
           `}
 

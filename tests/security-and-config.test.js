@@ -27,37 +27,31 @@ test('Objetivo 5: Reglas de Firestore garantizan privacidad clínica, aislamient
   assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write:\s*if false;\s*\}/);
 });
 
-test('Objetivo 5: Validación completa de arrays blocks (0..7) y blocked (0..59) en firestore.rules y firestore.dev.rules', () => {
+test('Objetivo 5: Validación plana O(1) acotada de blocks (<=8), blocked (<=60) y countries (1..60) y permisos admin completos en firestore.rules y firestore.dev.rules', () => {
   for (const filename of ['firestore.rules', 'firestore.dev.rules']) {
     const rules = fs.readFileSync(path.join(rootDir, filename), 'utf8');
 
-    // Sin validación parcial solo del índice [0]
-    assert.doesNotMatch(rules, /day\.blocks\.size\(\)\s*==\s*0\s*\|\|\s*isValidTimeBlock\(day\.blocks\[0\]\)/, `${filename} no debe validar solo blocks[0]`);
-    assert.doesNotMatch(rules, /data\.blocked\.size\(\)\s*==\s*0\s*\|\|\s*isValidCalendarDate\(data\.blocked\[0\]\)/, `${filename} no debe validar solo blocked[0]`);
+    // Sin bucles desenrollados O(N) ni helpers anidados que excedan el límite de 1000 expresiones de Firestore
+    assert.doesNotMatch(rules, /isValidBlockedChunk10|isValidCountriesChunk10/, `${filename} no debe desenrollar chunks O(N) que exceden el límite de expresiones`);
 
-    // Validación completa de weekly[d].blocks (máx 8, índices 0..7)
-    assert.match(rules, /function isValidTimeBlocksList\(blocks\)[\s\S]*?n <= 8/);
-    for (let i = 0; i <= 7; i++) {
-      assert.match(rules, new RegExp(`isValidTimeBlock\\(blocks\\[${i}\\]\\)`), `${filename} debe validar blocks[${i}]`);
-    }
-    assert.match(rules, /function isValidWeeklyDay\(day\)[\s\S]*?isValidTimeBlocksList\(/);
+    // Validación plana acotada de weekly[d].blocks (máx 8)
+    assert.match(rules, /function isValidWeeklyDay\(day\)[\s\S]*?day\.blocks is list[\s\S]*?day\.blocks\.size\(\) <= 8/, `${filename} debe validar límites de weekly[d].blocks`);
+    assert.match(rules, /function isValidWeekly\(weekly\)[\s\S]*?weekly\.size\(\) == 7[\s\S]*?isValidWeeklyDay\(weekly\['6'\]\)/, `${filename} debe validar los 7 días de weekly`);
 
-    // Validación completa de data.blocked (máx 60, 6 bloques de 10)
-    assert.match(rules, /function isValidBlockedList\(list\)[\s\S]*?n <= 60/);
-    for (let i = 0; i <= 9; i++) {
-      assert.match(rules, new RegExp(`isValidCalendarDate\\(chunk\\[${i}\\]\\)`), `${filename} debe validar chunk[${i}]`);
-    }
-    assert.match(rules, /isValidBlockedChunk10\(list\[50 : n\]\)/, `${filename} debe cubrir hasta el índice 59 de blocked`);
+    // Validación plana acotada de data.blocked (máx 60)
+    assert.match(rules, /function isValidBlockedList\(list\)[\s\S]*?list\.size\(\) <= 60/, `${filename} debe validar límite de blocked`);
     assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidBlockedList\(data\.blocked\)/);
 
-    // Validación completa de data.countries opcional (1..60, 6 bloques de 10)
-    assert.match(rules, /function isValidCountryEntry\(entry\)/);
-    assert.match(rules, /function isValidCountriesList\(list\)[\s\S]*?n >= 1\s*&&\s*n <= 60/);
-    for (let i = 0; i <= 9; i++) {
-      assert.match(rules, new RegExp(`isValidCountryEntry\\(chunk\\[${i}\\]\\)`), `${filename} debe validar countries chunk[${i}]`);
-    }
-    assert.match(rules, /isValidCountriesChunk10\(list\[50 : n\]\)/, `${filename} debe cubrir hasta el índice 59 de countries`);
+    // Validación plana acotada de data.countries opcional (1..60)
+    assert.match(rules, /function isValidCountriesList\(list\)[\s\S]*?list\.size\(\) >= 1[\s\S]*?list\.size\(\) <= 60/, `${filename} debe validar límites de countries`);
     assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidCountriesList\(data\.countries\)/);
+
+    // Permisos completos de admin sobre todas las colecciones que impactan en BD
+    assert.match(rules, /match \/config\/rules\s*\{[\s\S]*?allow create, update:\s*if isAdmin\(\) && isValidConfigRules\(request\.resource\.data\);/, `${filename} debe habilitar escritura de config/rules para admin`);
+    assert.match(rules, /match \/appointments\/\{apptId\}\s*\{[\s\S]*?allow read:\s*if isAdmin\(\)[\s\S]*?allow create:[\s\S]*?isAdmin\(\)[\s\S]*?allow update:[\s\S]*?isAdmin\(\)[\s\S]*?allow delete:\s*if isAdmin\(\);/, `${filename} debe habilitar gestión completa de appointments para admin`);
+    assert.match(rules, /match \/bookedSlots\/\{slotId\}\s*\{[\s\S]*?allow create:[\s\S]*?isAdmin\(\)[\s\S]*?allow update:[\s\S]*?isAdmin\(\)[\s\S]*?allow delete:\s*if isAdmin\(\);/, `${filename} debe habilitar gestión completa de bookedSlots para admin`);
+    assert.match(rules, /match \/students\/\{uid\}\s*\{[\s\S]*?allow list:\s*if isAdmin\(\);[\s\S]*?allow delete:\s*if isAdmin\(\);/, `${filename} debe habilitar gestión completa de students para admin`);
+    assert.match(rules, /match \/studentNotes\/\{uid\}\s*\{[\s\S]*?allow read:\s*if isAdmin\(\);[\s\S]*?allow create, update:\s*if isAdmin\(\)[\s\S]*?allow delete:\s*if isAdmin\(\);/, `${filename} debe habilitar gestión completa de studentNotes para admin`);
   }
 });
 

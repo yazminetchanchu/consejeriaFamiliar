@@ -211,6 +211,85 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
     }
   }
 
+  function createClientAuth() {
+    let clientUser = null;
+    const clientAuthListeners = new Set();
+    const emitClientAuth = (user) => {
+      clientUser = user;
+      for (const cb of [...clientAuthListeners]) {
+        cb(user);
+      }
+    };
+    return {
+      getAuth: (appObj) => ({ app: appObj, currentUser: null }),
+      connectAuthEmulator: () => { },
+      onAuthStateChanged: (_authObj, cb) => {
+        clientAuthListeners.add(cb);
+        return () => clientAuthListeners.delete(cb);
+      },
+      signInWithEmailAndPassword: async (_authObj, email, password) => {
+        metrics.writes.signIn += 1;
+        const cleanEmail = String(email).toLowerCase();
+        if (hooks.beforeSignIn) await hooks.beforeSignIn({ email: cleanEmail, password });
+        const rec = usersByEmail.get(cleanEmail);
+        if (!rec) {
+          const err = new Error('auth/user-not-found');
+          err.code = 'auth/user-not-found';
+          throw err;
+        }
+        if (rec.password !== password) {
+          const err = new Error('auth/wrong-password');
+          err.code = 'auth/wrong-password';
+          throw err;
+        }
+        const user = { uid: rec.uid, email: rec.email };
+        emitClientAuth(user);
+        return { user };
+      },
+      createUserWithEmailAndPassword: async (_authObj, email, password) => {
+        metrics.writes.createUser += 1;
+        const cleanEmail = String(email).toLowerCase();
+        if (hooks.beforeCreateUser) await hooks.beforeCreateUser({ email: cleanEmail, password });
+        if (usersByEmail.has(cleanEmail)) {
+          const err = new Error('auth/email-already-in-use');
+          err.code = 'auth/email-already-in-use';
+          throw err;
+        }
+        const rec = { uid: `uid_${uidSeq++}`, email: cleanEmail, password };
+        usersByEmail.set(cleanEmail, rec);
+        usersByUid.set(rec.uid, rec);
+        const user = { uid: rec.uid, email: rec.email };
+        emitClientAuth(user);
+        return { user };
+      },
+      sendPasswordResetEmail: async (_authObj, email) => {
+        metrics.writes.resetPassword += 1;
+        if (hooks.beforeResetPassword) await hooks.beforeResetPassword({ email });
+      },
+      signOut: async () => {
+        metrics.writes.signOut += 1;
+        if (hooks.beforeSignOut) await hooks.beforeSignOut();
+        emitClientAuth(null);
+      },
+      deleteUser: async (user) => {
+        metrics.writes.deleteUser += 1;
+        if (hooks.beforeDeleteUser) await hooks.beforeDeleteUser({ user });
+        const rec = usersByUid.get(user?.uid);
+        if (rec) {
+          usersByEmail.delete(rec.email);
+          usersByUid.delete(rec.uid);
+        }
+        if (clientUser?.uid === user?.uid) {
+          clientUser = null;
+        }
+      },
+      emitAuth: emitClientAuth,
+      clearAuthListeners() {
+        clientAuthListeners.clear();
+      }
+    };
+  }
+
   const appApi = {
     initializeApp: (config) => ({ name: '[DEFAULT]', options: config })
   };
@@ -474,6 +553,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
   return {
     appApi,
     authApi,
+    createClientAuth,
     firestoreApi,
     store,
     usersByEmail,
@@ -502,7 +582,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
  * Loads a fresh isolated instance of src/firebase.js wired to the provided mock engine.
  * Compatible with Node 20+ and Node 24+ (no registerHooks required).
  */
-export async function loadFirebaseModule({ engine, env = {} } = {}) {
+export async function loadFirebaseModule({ engine, env = {}, authApi = null } = {}) {
   const id = `fb_${++_instanceSeq}`;
   const fullEnv = {
     VITE_APP_ENV: 'production',
@@ -520,7 +600,7 @@ export async function loadFirebaseModule({ engine, env = {} } = {}) {
 
   globalThis.__TEST_FB__[id] = {
     app: engine.appApi,
-    auth: engine.authApi,
+    auth: authApi || engine.authApi,
     firestore: engine.firestoreApi,
     env: fullEnv
   };
@@ -791,6 +871,12 @@ export async function loadAppModule({
 
   globalThis.__TEST_APP__[id] = {
     env: fullEnv,
+    globals: {
+      window: win,
+      document: doc,
+      localStorage: localStorageMock,
+      requestAnimationFrame: rafFn
+    },
     loadBackend: () => {
       backendImportCalls += 1;
       if (loadBackendFn) return loadBackendFn();
@@ -806,7 +892,10 @@ export async function loadAppModule({
 
   let src = fs.readFileSync(path.join(rootDir, 'src', 'app.js'), 'utf8');
   src = src.replace(/import\s+['"]\.\/styles\.css['"];?\r?\n?/, '');
-  src = src.replace(/from\s*['"]\.\/domain\.js['"]/g, `from '${domainUrl}'`);
+  src = src.replace(
+    /from\s*['"]\.\/domain\.js['"];?/,
+    `from '${domainUrl}';\nconst { window, document, localStorage, requestAnimationFrame } = globalThis.__TEST_APP__['${id}'].globals;`
+  );
   src = src.replace(/import\(['"]\.\/firebase\.js['"]\)/g, `globalThis.__TEST_APP__['${id}'].loadBackend()`);
   src = src.replace(/import\.meta\.env/g, `globalThis.__TEST_APP__['${id}'].env`);
   src = src.replace(/\bsetInterval\(/g, `globalThis.__TEST_APP__['${id}'].setInterval(`);
@@ -839,7 +928,10 @@ export const __test = {
   toggleAltaAlumno,
   handleLogin,
   handleAdminLogin,
+  handleDevQuickAdminLogin,
+  handleForgotPassword,
   handleRegister,
+  logout,
   refreshWorkspace,
   ensureRulesSubscription,
   stopWorkspaceListeners,
@@ -849,14 +941,36 @@ export const __test = {
   prepareWhatsAppWindow,
   closePreparedWhatsAppWindow,
   openCancelFlow,
+  updateCancelAltaHint,
   openCambiarTurno,
+  setRescheduleDate,
+  confirmCambiarTurno,
   openAdminAgendar,
+  setAdmAgField,
   openFicha,
   setAdminTab,
   setStudentTab,
   setPatientSearch,
   changeAgendaCountry,
+  selectBookingSlot,
+  selectBookingMod,
+  clearBookingSlot,
+  clearReceipt,
+  setAdminDay,
   shiftAdminDay,
+  goToTodayAdmin,
+  setCompareTz,
+  blockDate,
+  unblockDate,
+  toggleAllowStudentFixed,
+  toggleWeeklyDay,
+  updateWeeklyBlockTime,
+  removeWeeklyBlock,
+  cancelRulesImpactModal,
+  openMobileAuthPanel,
+  closeMobileAuthPanel,
+  setAuthTab,
+  toggleAdminLogin,
   render,
   closeModal,
   openModal,
@@ -917,10 +1031,10 @@ export const __test = {
       clearTimeout(win._t);
       for (const h of intervals) clearInterval(h);
       delete globalThis.__TEST_APP__[id];
-      globalThis.window = prevGlobals.window;
-      globalThis.document = prevGlobals.document;
-      globalThis.localStorage = prevGlobals.localStorage;
-      globalThis.requestAnimationFrame = prevGlobals.requestAnimationFrame;
+      if (globalThis.window === win) globalThis.window = prevGlobals.window;
+      if (globalThis.document === doc) globalThis.document = prevGlobals.document;
+      if (globalThis.localStorage === localStorageMock) globalThis.localStorage = prevGlobals.localStorage;
+      if (globalThis.requestAnimationFrame === rafFn) globalThis.requestAnimationFrame = prevGlobals.requestAnimationFrame;
     }
   };
 }

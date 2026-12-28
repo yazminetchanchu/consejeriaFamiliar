@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @layer base {
+
   *,
   ::after,
   ::before,
@@ -292,15 +293,15 @@ input[type="date"].field-date::-webkit-calendar-picker-indicator {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.toggle input:checked + .toggle-track {
+.toggle input:checked+.toggle-track {
   background: var(--accent);
 }
 
-.toggle input:checked + .toggle-track::after {
+.toggle input:checked+.toggle-track::after {
   transform: translateX(16px);
 }
 
-.toggle input:focus-visible + .toggle-track {
+.toggle input:focus-visible+.toggle-track {
   box-shadow: 0 0 0 3px rgba(109, 59, 158, 0.16);
 }
 
@@ -419,29 +420,6 @@ input[type="date"].field-date::-webkit-calendar-picker-indicator {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-.date-strip-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: #D7C1E9 #F6F0FA;
-}
-
-.date-strip-scroll::-webkit-scrollbar {
-  height: 6px;
-}
-
-.date-strip-scroll::-webkit-scrollbar-track {
-  background: #F6F0FA;
-  border-radius: 9999px;
-}
-
-.date-strip-scroll::-webkit-scrollbar-thumb {
-  background: #D7C1E9;
-  border-radius: 9999px;
-}
-
-.date-strip-scroll::-webkit-scrollbar-thumb:hover {
-  background: #9B6BCE;
 }
 
 .safe-pb {
