@@ -259,17 +259,21 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
         usersByEmail.set(cleanEmail, rec);
         usersByUid.set(rec.uid, rec);
         const user = { uid: rec.uid, email: rec.email };
-        emitClientAuth(user);
+        if (!_authObj?.app?.name || _authObj.app.name === '[DEFAULT]') {
+          emitClientAuth(user);
+        }
         return { user };
       },
       sendPasswordResetEmail: async (_authObj, email) => {
         metrics.writes.resetPassword += 1;
         if (hooks.beforeResetPassword) await hooks.beforeResetPassword({ email });
       },
-      signOut: async () => {
+      signOut: async (_authObj) => {
         metrics.writes.signOut += 1;
         if (hooks.beforeSignOut) await hooks.beforeSignOut();
-        emitClientAuth(null);
+        if (!_authObj?.app?.name || _authObj.app.name === '[DEFAULT]') {
+          emitClientAuth(null);
+        }
       },
       deleteUser: async (user) => {
         metrics.writes.deleteUser += 1;
@@ -291,7 +295,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
   }
 
   const appApi = {
-    initializeApp: (config) => ({ name: '[DEFAULT]', options: config })
+    initializeApp: (config, name) => ({ name: name || '[DEFAULT]', options: config })
   };
 
   const authApi = {
@@ -333,17 +337,21 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
       usersByEmail.set(cleanEmail, rec);
       usersByUid.set(rec.uid, rec);
       const user = { uid: rec.uid, email: rec.email };
-      emitAuth(user);
+      if (!_authObj?.app?.name || _authObj.app.name === '[DEFAULT]') {
+        emitAuth(user);
+      }
       return { user };
     },
     sendPasswordResetEmail: async (_authObj, email) => {
       metrics.writes.resetPassword += 1;
       if (hooks.beforeResetPassword) await hooks.beforeResetPassword({ email });
     },
-    signOut: async () => {
+    signOut: async (_authObj) => {
       metrics.writes.signOut += 1;
       if (hooks.beforeSignOut) await hooks.beforeSignOut();
-      emitAuth(null);
+      if (!_authObj?.app?.name || _authObj.app.name === '[DEFAULT]') {
+        emitAuth(null);
+      }
     },
     deleteUser: async (user) => {
       metrics.writes.deleteUser += 1;

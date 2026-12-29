@@ -152,8 +152,38 @@ const ICON = {
   navAppointments: `<svg class="w-5 h-5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>`,
   navUser: `<svg class="w-5 h-5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="8.25" r="3.75"/><path d="M5 19.5a7 7 0 0 1 14 0"/></svg>`,
   navUsers: `<svg class="w-5 h-5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="9.5" cy="8.5" r="3.25"/><path d="M3.5 19.25a6 6 0 0 1 12 0"/><circle cx="17" cy="9.5" r="2.25"/><path d="M17 14.25a4.5 4.5 0 0 1 3.75 5"/></svg>`,
-  navSliders: `<svg class="w-5 h-5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h10M18 17h2"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="17" r="2"/></svg>`
+  navSliders: `<svg class="w-5 h-5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h10M18 17h2"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="16" cy="17" r="2"/></svg>`,
+  eye: `<svg class="w-4 h-4 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.75"/></svg>`,
+  eyeOff: `<svg class="w-4 h-4 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M10.7 5.6A10.6 10.6 0 0 1 12 5.5c6.5 0 10 6.5 10 6.5a18.2 18.2 0 0 1-3.1 4.1M6.6 6.7C3.8 8.6 2 12 2 12s3.5 6.5 10 6.5c1.8 0 3.4-.5 4.8-1.2"/><path d="M9.9 9.9a2.75 2.75 0 0 0 3.9 3.9"/><path d="M3 3l18 18"/></svg>`,
+  sun: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
+  sunset: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v3M4.9 8.9l2.1 2.1M19.1 8.9l-2.1 2.1M3 16h18M6 20h12"/><path d="M8 16a4 4 0 0 1 8 0"/></svg>`,
+  chevronRight: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`,
+  logOut: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+  spinner: `<svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="2.5"/><path class="opacity-90" fill="currentColor" d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5h-2.5A7 7 0 0 0 12 5V2.5z"/></svg>`
 };
+
+function initialsOf(person) {
+  const f = String(person?.firstName || '').trim();
+  const l = String(person?.lastName || '').trim();
+  const chars = `${f.charAt(0)}${l.charAt(0)}`.toUpperCase();
+  return chars || 'C';
+}
+
+function formatBirthDateEs(iso) {
+  const clean = String(iso || '').trim();
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return clean;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function relativeDayLabel(dateStr, tz) {
+  const todayStr = parts(new Date(), tz).date;
+  const diff = calendarDayDiff(todayStr, dateStr);
+  if (diff === 0) return 'Hoy';
+  if (diff === 1) return 'Mañana';
+  if (diff > 1 && diff <= 7) return `En ${diff} días`;
+  return '';
+}
 
 // --- Estado de la aplicación (datos estrictamente desde la base de datos, sin preestablecidos) ---
 const UI_PREFS_KEY = 'flavia_ui_v1';
@@ -201,6 +231,7 @@ const state = {
   authTab: uiPrefs.authTab || 'login',
   showAdminLogin: false,
   showAdminRecovery: false,
+  showAdminPass: false,
   mobileAuthOpen: false,
   loginDni: '',
   adminEmail: '',
@@ -683,17 +714,17 @@ function getRemindersPanelHTML(a) {
   const calUrl = buildGoogleCalendarUrl(a.id);
   const hasWa = Boolean(waUrl && waUrl !== '#');
   return `
-    <div class="mt-5 flex flex-col gap-2">
+    <div class="mt-5 flex flex-col gap-2.5">
       ${hasWa ? `
       <a href="${escHtml(waUrl)}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo WhatsApp con tu recordatorio para Flavia')"
-         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs font-semibold shadow-[0_8px_20px_-10px_rgba(37,211,102,0.65)] transition">
+         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs font-semibold shadow-[0_8px_20px_-10px_rgba(37,211,102,0.65)] transition active:scale-[0.99]">
         <span class="inline-flex items-center gap-2">${ICON.whatsapp}<span>Enviar recordatorio por WhatsApp a Flavia</span></span>
-        <span>→</span>
+        ${ICON.arrowRight}
       </a>` : ''}
       <a href="${escHtml(calUrl)}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo Google Calendar con fecha y hora')"
-         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white hover:bg-[#F5F5F6] border border-[#E4E4E7] text-xs font-medium text-[#52525B] hover:text-[#27272A] transition">
-        <span>Guardar en Google Calendar</span>
-        <span class="text-[#A1A1AA]">→</span>
+         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white hover:bg-[#FAF6FD] border border-[#E5D7EF] hover:border-[#C3A6DF] text-xs font-medium text-[#2E1A47] hover:text-[#5B2E87] transition active:scale-[0.99]">
+        <span class="inline-flex items-center gap-2"><span class="text-[#7D4EB0]">${ICON.calendar}</span><span>Guardar en Google Calendar</span></span>
+        <span class="text-muted">${ICON.arrowRight}</span>
       </a>
     </div>`;
 }
@@ -725,7 +756,10 @@ function confirmAction({ title, message, confirmLabel = 'Confirmar', cancelLabel
   openModal(`
     <div class="p-6">
       <div class="flex justify-between items-start gap-3">
-        <h3 class="serif text-2xl text-[#2E1A47] leading-snug">${escHtml(title)}</h3>
+        <div class="min-w-0">
+          ${danger ? '<div class="text-[11px] font-medium uppercase tracking-[0.08em] text-[#B84747] mb-0.5">Confirmación</div>' : ''}
+          <h3 class="serif text-2xl text-[#2E1A47] leading-snug">${escHtml(title)}</h3>
+        </div>
         <button type="button" onclick="closeModal()" aria-label="Cerrar" class="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
       </div>
       <p class="text-xs text-secondary mt-2.5 leading-relaxed">${escHtml(message)}</p>
@@ -923,10 +957,19 @@ function refreshOpenModalFromLiveState(reasons) {
 function patchAdminPatientsInPlace() {
   const grid = document.getElementById('admin-patients-grid');
   if (!grid) return false;
-  const filtered = filterStudentsList(state.students, { query: state.patientSearch, countries: getActiveCountries() });
+  const filtered = filterStudentsList(state.students, {
+    query: state.patientSearch,
+    countries: getActiveCountries()
+  });
   grid.innerHTML = renderAdminPatientsCardsHTML(filtered);
   const countEl = document.getElementById('admin-patients-count');
   if (countEl) countEl.textContent = `${filtered.length} de ${state.students.length}`;
+  const clearBtn = document.getElementById('admin-patients-clear');
+  if (clearBtn) {
+    const hasQ = Boolean(String(state.patientSearch || '').trim());
+    clearBtn.classList.toggle('hidden', !hasQ);
+    clearBtn.classList.toggle('flex', hasQ);
+  }
 
   const summary = computeAdminSummary({ students: state.students, appts: state.appts });
   const todayEl = document.getElementById('admin-summary-today');
@@ -2236,6 +2279,8 @@ function renderAdminAgendar() {
   const m = countryMeta(p.residenceTz);
   const pArg = parts(admAg.sUtc, ARG_TZ), pCli = parts(admAg.sUtc, p.residenceTz);
   const occs = admAg.modality === 'suelta' ? [] : buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count);
+  const validSeriesCount = occs.filter(o => !o.conflict && !o.blocked).length;
+  const cannotConfirmSeries = admAg.modality !== 'suelta' && validSeriesCount === 0;
 
   openModal(`
     <form onsubmit="saveAdminAgendar(event)" class="p-6">
@@ -2253,10 +2298,11 @@ function renderAdminAgendar() {
             ${state.students.map(s => `<option value="${s.id}" ${s.id === admAg.studentId ? 'selected' : ''}>${escHtml(fullName(s))} (${escHtml(countryMeta(s.residenceTz).short)})</option>`).join('')}
           </select>
         </div>
+        ${p.residenceTz !== ARG_TZ ? `
         <div class="px-3.5 py-3 rounded-xl tint-plum border leading-relaxed flex items-center gap-2.5">
           ${ICON.globe}
-          <span class="tabular">Para <strong class="font-semibold">${escHtml(fullName(p))}</strong> en ${m.short}: <strong class="font-semibold">${pCli.time} hs</strong> (${fmtDate(pCli.date, p.residenceTz)}${pCli.date !== pArg.date ? ' · otro día' : ''})</span>
-        </div>
+          <span class="tabular">Para <strong class="font-semibold">${escHtml(fullName(p))}</strong> en ${m.short}: <strong class="font-semibold">${pCli.time} hs</strong> (${fmtDate(pCli.date, p.residenceTz)}${pCli.date !== pArg.date ? ` · ${formatDayOffsetBadge(calendarDayDiff(pArg.date, pCli.date))}` : ''})</span>
+        </div>` : ''}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block font-medium text-secondary mb-1.5">Modalidad</label>
@@ -2278,8 +2324,11 @@ function renderAdminAgendar() {
             </div>`}
         </div>
         ${admAg.modality !== 'suelta' ? `
-          <div class="p-3.5 rounded-xl tint-neutral border space-y-1.5 max-h-32 overflow-y-auto">
-            <div class="font-medium text-[#2E1A47] mb-1 tabular">Fechas a generar (${pArg.time} hs Argentina)</div>
+          <div class="p-3.5 rounded-xl tint-neutral border space-y-1.5 max-h-36 overflow-y-auto thin-scroll">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="font-medium text-[#2E1A47] tabular">Fechas a generar (${pArg.time} hs Arg)</span>
+              <span class="text-[11px] tabular ${validSeriesCount === 0 ? 'text-[#B84747] font-medium' : 'text-muted'}">${validSeriesCount} de ${occs.length} disponibles</span>
+            </div>
             ${occs.map(o => `<div class="flex justify-between gap-2 tabular ${o.conflict || o.blocked ? 'text-[#B24C4C] line-through' : 'text-secondary'}"><span>${fmtDate(o.dateStr, ARG_TZ)}</span><span class="shrink-0 text-[11px]">${o.blocked ? 'Feriado' : o.conflict ? 'Ocupado' : 'Disponible'}</span></div>`).join('')}
           </div>` : ''}
         <div>
@@ -2289,7 +2338,7 @@ function renderAdminAgendar() {
       </div>
       <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-6">
         <button type="button" onclick="closeModal()" class="btn-ghost w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium">Cancelar</button>
-        <button type="submit" ${!state.isOnline ? 'disabled' : ''} class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium disabled:opacity-60">Confirmar</button>
+        <button type="submit" ${!state.isOnline || cannotConfirmSeries ? 'disabled' : ''} class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium disabled:opacity-60">${admAg.modality !== 'suelta' && validSeriesCount > 1 ? `Confirmar (${validSeriesCount})` : 'Confirmar'}</button>
       </div>
     </form>`, { type: 'adminAgendar', id: admAg.sUtc });
 }
@@ -2491,7 +2540,7 @@ function openRulesImpactModal({ impact, changeTitle }) {
         </div>
       </div>
 
-      <div class="mt-4 p-3.5 rounded-2xl bg-[#FAF7FC] border border-hairline max-h-48 overflow-y-auto space-y-2 text-xs">
+      <div class="mt-4 p-3.5 rounded-2xl bg-[#FAF7FC] border border-hairline max-h-48 overflow-y-auto thin-scroll space-y-2 text-xs">
         ${visibleItems.map(item => `
           <div class="flex items-start justify-between gap-2 pb-2 border-b border-hairline last:border-b-0 last:pb-0">
             <div class="min-w-0">
@@ -2841,6 +2890,119 @@ function removeAdminCountry(tz) {
   });
 }
 
+// --- Crear Consultante desde Administración ---
+function openAdminCreateStudent() {
+  if (state.session?.role !== 'admin') return;
+  const todayDateStr = parts(new Date(), ARG_TZ).date;
+  const activeCountries = getActiveCountries();
+  const defaultTz = activeCountries.some(c => c.tz === ARG_TZ) ? ARG_TZ : '';
+  openModal(`
+    <form onsubmit="handleAdminCreateStudent(event)" class="p-6">
+      <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
+        <div class="min-w-0">
+          <div class="text-[11px] font-medium uppercase tracking-[0.08em] text-[#7D4EB0]">Nuevo consultante</div>
+          <h3 class="serif text-2xl text-[#2E1A47] mt-0.5 leading-snug">Crear usuario</h3>
+        </div>
+        <button type="button" onclick="closeModal()" aria-label="Cerrar" class="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
+      </div>
+      <p class="text-xs text-muted mt-3 leading-relaxed">Completa los datos del consultante. Luego podrá ingresar directamente solo con su DNI.</p>
+      <div class="mt-4 space-y-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="adm-reg-name" class="block text-xs font-medium text-secondary mb-1">Nombre</label>
+            <input id="adm-reg-name" autocomplete="given-name" required placeholder="Nombre" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
+          </div>
+          <div>
+            <label for="adm-reg-last" class="block text-xs font-medium text-secondary mb-1">Apellido</label>
+            <input id="adm-reg-last" autocomplete="family-name" required placeholder="Apellido" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="adm-reg-dni" class="block text-xs font-medium text-secondary mb-1">DNI</label>
+            <input id="adm-reg-dni" type="text" inputmode="numeric" required placeholder="Sin puntos" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
+          </div>
+          <div>
+            <label for="adm-reg-birth" class="block text-xs font-medium text-secondary mb-1">Fecha de nacimiento</label>
+            <input id="adm-reg-birth" type="date" max="${todayDateStr}" required class="field field-date w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
+          </div>
+        </div>
+        <div>
+          <label for="adm-reg-email" class="block text-xs font-medium text-secondary mb-1">Mail</label>
+          <input id="adm-reg-email" type="email" autocomplete="email" required placeholder="correo@ejemplo.com" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
+        </div>
+        <div>
+          <label for="adm-reg-tz" class="block text-xs font-medium text-secondary mb-1">País de residencia</label>
+          <select id="adm-reg-tz" required class="field field-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm">
+            ${renderCountryOptionsHTML(defaultTz, { includePlaceholder: true })}
+          </select>
+        </div>
+      </div>
+      <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-6">
+        <button type="button" onclick="closeModal()" class="btn-ghost w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium">Cancelar</button>
+        <button id="adm-reg-submit" type="submit" ${!state.isOnline ? 'disabled' : ''} class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60">Crear usuario</button>
+      </div>
+    </form>`, { type: 'adminCreateStudent' });
+}
+
+async function handleAdminCreateStudent(e) {
+  e.preventDefault();
+  if (state.busy) return;
+  if (state.session?.role !== 'admin') {
+    toast('No tienes permisos para realizar esta acción', 'error');
+    return;
+  }
+  if (!requireOnlineForAction('crear el usuario')) return;
+
+  const firstName = document.getElementById('adm-reg-name')?.value.trim() || '';
+  const lastName = document.getElementById('adm-reg-last')?.value.trim() || '';
+  const rawDni = document.getElementById('adm-reg-dni')?.value.trim() || '';
+  const dni = normalizeDni(rawDni);
+  const birthDate = document.getElementById('adm-reg-birth')?.value || '';
+  const email = (document.getElementById('adm-reg-email')?.value || '').trim().toLowerCase();
+  const residenceTz = document.getElementById('adm-reg-tz')?.value || '';
+
+  if (!firstName || !lastName) { toast('Completa el nombre y apellido', 'error'); return; }
+  if (dni.length < 6 || dni.length > 15) { toast('Ingresa un DNI válido (6 a 15 dígitos, sin puntos)', 'error'); return; }
+  if (!birthDate) { toast('Selecciona la fecha de nacimiento', 'error'); return; }
+  if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
+  if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona el país de residencia', 'error'); return; }
+
+  const submitBtn = document.getElementById('adm-reg-submit');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = `${ICON.spinner}<span>Creando...</span>`;
+  }
+  state.busy = true;
+  try {
+    const fb = await getBackend();
+    const newSt = await fb.createStudentAccountByAdmin({
+      email,
+      dni,
+      firstName,
+      lastName,
+      birthDate,
+      residenceTz
+    });
+    if (!_adminRawStudents.some(x => x.id === newSt.id)) {
+      const { notes, ...rawProfile } = newSt;
+      _adminRawStudents.push(rawProfile);
+    }
+    rebuildAdminStudents();
+    closeModal();
+    render({ silent: true });
+    toast(`Consultante ${fullName(newSt)} creado correctamente. Ya puede ingresar con su DNI.`, 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo crear el usuario. Intenta nuevamente.'), 'error');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Crear usuario';
+    }
+  } finally {
+    state.busy = false;
+  }
+}
+
 // --- Ficha del Consultante ---
 function openFicha(id) {
   const p = state.students.find(x => x.id === id);
@@ -2853,20 +3015,23 @@ function openFicha(id) {
   openModal(`
     <div class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-start gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-full monogram flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5">${escHtml(initialsOf(p))}</div>
+          <div class="min-w-0">
             <h3 class="serif text-2xl text-[#2E1A47] leading-tight">${escHtml(fullName(p))}</h3>
-            <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${p.processStatus === 'Alta' ? 'tint-clay' : 'tint-plum'}">
-              <span class="w-1.5 h-1.5 rounded-full ${p.processStatus === 'Alta' ? 'bg-[#E26D5A]' : 'bg-[#7A49AC]'}"></span>${p.processStatus}
-            </span>
+            <p class="text-xs text-muted mt-1 break-words leading-relaxed tabular">DNI ${escHtml(p.dni)} · Nac. ${escHtml(formatBirthDateEs(p.birthDate))}</p>
           </div>
-          <p class="text-xs text-muted mt-1 break-words leading-relaxed tabular">${escHtml(m.short)} · DNI ${escHtml(p.dni)} · Nac. ${escHtml(p.birthDate)}</p>
         </div>
         <button onclick="closeModal()" aria-label="Cerrar" class="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
       </div>
 
       <div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-2xl tint-neutral border text-xs">
-        <span class="text-secondary">Estado del proceso: <strong class="text-[#2E1A47] font-semibold">${p.processStatus}</strong></span>
+        <span class="text-secondary inline-flex items-center gap-2">
+          <span>Estado del proceso</span>
+          <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${p.processStatus === 'Alta' ? 'tint-clay' : 'tint-plum'}">
+            <span class="w-1.5 h-1.5 rounded-full ${p.processStatus === 'Alta' ? 'bg-[#E26D5A]' : 'bg-[#7A49AC]'}"></span>${p.processStatus}
+          </span>
+        </span>
         <button onclick="toggleAltaAlumno('${p.id}')" class="btn-ghost bg-white w-full sm:w-auto min-h-[38px] px-3.5 py-1.5 rounded-xl font-medium text-xs">${p.processStatus === 'Activo' ? 'Finalizar proceso (Alta)' : 'Reactivar proceso'}</button>
       </div>
 
@@ -2877,7 +3042,7 @@ function openFicha(id) {
         </div>
         ${upcoming.length === 0
       ? '<p class="text-xs text-muted">Sin encuentros futuros agendados.</p>'
-      : `<div class="space-y-1.5 max-h-32 overflow-y-auto text-xs">
+      : `<div class="space-y-1.5 max-h-36 overflow-y-auto thin-scroll text-xs">
               ${upcoming.slice(0, 6).map(a => {
         const pA = parts(a.start, ARG_TZ);
         const pC = parts(a.start, p.residenceTz);
@@ -2887,6 +3052,7 @@ function openFicha(id) {
                   <span class="text-muted text-[11px]">${p.residenceTz !== ARG_TZ ? `${pC.time} ${m.short}${dayBadge ? ` (${dayBadge})` : ''}` : (a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta')}</span>
                 </div>`;
       }).join('')}
+              ${upcoming.length > 6 ? `<div class="text-[11px] text-muted text-center pt-1 tabular">+${upcoming.length - 6} sesiones más</div>` : ''}
             </div>`}
       </div>
 
@@ -2898,7 +3064,7 @@ function openFicha(id) {
             <input id="ficha-email" type="email" required value="${escHtml(p.email)}" class="field w-full min-h-[42px] px-3 py-2 rounded-xl text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-medium text-muted mb-1">País donde resides</label>
+            <label class="block text-[11px] font-medium text-muted mb-1">País de residencia</label>
             <select id="ficha-tz" class="field field-select w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-medium">
               ${renderCountryOptionsHTML(p.residenceTz)}
             </select>
@@ -2997,6 +3163,7 @@ const MONTHS_ES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio
 const WEEKDAYS_SHORT_ES = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
 
 let _ensureActiveChipVisible = false;
+let _smoothScrollActiveChip = false;
 let _scrollToSlotsAfterRender = false;
 
 function addMonthsToKey(monthKey, delta) {
@@ -3015,7 +3182,7 @@ function syncDateStripArrows(stripId) {
   if (nextBtn) nextBtn.disabled = (el.scrollLeft || 0) >= maxScroll - 2;
 }
 
-function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false } = {}) {
+function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false, smooth = false } = {}) {
   const run = () => {
     const el = document.getElementById(stripId);
     if (!el) return;
@@ -3024,8 +3191,19 @@ function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false
     }
     if (ensureActive && typeof el.querySelector === 'function') {
       const activeChip = el.querySelector('[data-date-chip-active="true"]');
-      if (activeChip && typeof activeChip.scrollIntoView === 'function') {
-        activeChip.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+      if (activeChip) {
+        if (typeof el.clientWidth === 'number' && el.clientWidth > 0 && typeof activeChip.offsetWidth === 'number' && activeChip.offsetWidth > 0) {
+          const maxScroll = Math.max(0, (el.scrollWidth || 0) - el.clientWidth);
+          const targetLeft = Math.max(0, Math.min(maxScroll, Math.round(activeChip.offsetLeft - (el.clientWidth - activeChip.offsetWidth) / 2)));
+          if (smooth && typeof el.scrollTo === 'function') {
+            el.scrollTo({ left: targetLeft, behavior: 'smooth' });
+            setTimeout(() => syncDateStripArrows(stripId), 260);
+          } else {
+            el.scrollLeft = targetLeft;
+          }
+        } else if (typeof activeChip.scrollIntoView === 'function') {
+          activeChip.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', inline: 'center', block: 'nearest' });
+        }
       }
     }
     syncDateStripArrows(stripId);
@@ -3046,7 +3224,7 @@ function scrollDateStrip(stripId, dir) {
   setTimeout(() => syncDateStripArrows(stripId), 260);
 }
 
-function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBookedDates = new Set(), selectedDate, todayStr, tz }) {
+function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, minDateStr = null, maxDateStr = null, byDate, myBookedDates = new Set(), selectedDate, todayStr, tz }) {
   const [year, month] = monthKey.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const firstDowUtc = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -3065,6 +3243,10 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBooked
     const isSelected = dateStr === selectedDate;
     const isToday = dateStr === todayStr;
     const hasMyAppt = myBookedDates.has(dateStr);
+    const inWindow = Boolean(
+      (!minDateStr || dateStr >= minDateStr) &&
+      (!maxDateStr || dateStr <= maxDateStr)
+    );
 
     if (count > 0) {
       monthAvailDays += 1;
@@ -3076,6 +3258,16 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBooked
           : `bg-white border-[#E6D9F0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47] ${isToday ? 'ring-1 ring-[#D46250]/70' : ''}`}">
           <span class="text-xs sm:text-[13px] font-semibold tabular leading-none">${day}</span>
           ${hasMyAppt ? `<span data-my-appt-dot="true" class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white/95' : 'bg-[#D46250]'}"></span>` : ''}
+        </button>`);
+    } else if (inWindow) {
+      const title = `${fmtDate(dateStr, tz, true)} · Sin turnos disponibles${hasMyAppt ? ' · Tienes un turno reservado' : ''}`;
+      cells.push(`
+        <button type="button" data-calendar-date="${dateStr}" data-available="false" ${hasMyAppt ? 'data-has-my-appt="true"' : ''} onclick="selectCalendarDate('${dateStr}')" title="${escHtml(title)}" aria-label="${escHtml(title)}" aria-pressed="${isSelected ? 'true' : 'false'}"
+          class="min-h-[42px] sm:min-h-[46px] rounded-xl border flex flex-col items-center justify-center gap-0.5 text-xs tabular transition active:scale-[0.96] ${isSelected
+          ? 'bg-[#EDE4F6] border-[#9B6BCE] text-[#4C2474] font-semibold'
+          : `bg-[#FAF7FC]/60 border-transparent hover:border-[#DFCCE8] hover:bg-white/80 ${isToday ? 'text-[#5B2E87] font-semibold ring-1 ring-[#E6D9F0]' : 'text-[#9B8BA8] font-medium'}`}">
+          <span class="leading-none">${day}</span>
+          ${hasMyAppt ? `<span data-my-appt-dot="true" class="w-1.5 h-1.5 rounded-full bg-[#D46250]"></span>` : ''}
         </button>`);
     } else if (hasMyAppt) {
       const title = `${fmtDate(dateStr, tz, true)} · Tienes un turno reservado`;
@@ -3120,7 +3312,7 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBooked
           <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[4px] bg-[#6D3B9E]"></span>Seleccionado</span>
           <span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-[#D46250]"></span>Tu turno</span>
         </div>
-        <span>Toca un día para abrir sus horarios</span>
+        <span>Toca cualquier día para consultar horarios</span>
       </div>
     </div>`;
 }
@@ -3128,6 +3320,12 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBooked
 // --- Helpers de navegación / estado UI ---
 let _animateMobileAuthDrawer = false;
 function setAuthTab(tab) {
+  if (tab === 'register') {
+    const typedDni = (document.getElementById('log-dni')?.value || state.loginDni || '').trim();
+    if (typedDni && !state.regDraft?.dni) {
+      state.regDraft = { ...(state.regDraft || {}), dni: typedDni };
+    }
+  }
   state.authTab = tab;
   state.showAdminLogin = false;
   state.showAdminRecovery = false;
@@ -3137,8 +3335,25 @@ function setAuthTab(tab) {
 function toggleAdminLogin(show) {
   state.showAdminLogin = Boolean(show);
   state.showAdminRecovery = false;
+  state.showAdminPass = false;
   state.adminRecoveryEmail = ADMIN_EMAIL;
   render({ silent: state.mobileAuthOpen });
+}
+function toggleAdminPassVisibility() {
+  const emailVal = document.getElementById('adm-email')?.value;
+  if (typeof emailVal === 'string') state.adminEmail = emailVal;
+  const passEl = document.getElementById('adm-pass');
+  state.showAdminPass = !state.showAdminPass;
+  if (passEl) {
+    passEl.type = state.showAdminPass ? 'text' : 'password';
+    const btn = document.getElementById('adm-pass-toggle');
+    if (btn) {
+      btn.setAttribute('aria-label', state.showAdminPass ? 'Ocultar contraseña' : 'Mostrar contraseña');
+      btn.innerHTML = state.showAdminPass ? ICON.eyeOff : ICON.eye;
+    }
+    return;
+  }
+  render({ silent: true });
 }
 function toggleAdminRecovery(show) {
   state.showAdminRecovery = Boolean(show);
@@ -3213,6 +3428,8 @@ function shiftCalendarMonth(delta) {
 function selectCalendarDate(d) {
   state.selectedDate = d;
   if (d) state.calendarMonth = d.slice(0, 7);
+  _ensureActiveChipVisible = true;
+  _smoothScrollActiveChip = !state.showAllDates;
   _scrollToSlotsAfterRender = true;
   render({ silent: true });
 }
@@ -3237,21 +3454,30 @@ function clearReceipt() {
   render();
 }
 function setAdminDay(d) { state.adminDay = d; saveUiPrefs(); render(); }
+function jumpToAdminDate(d) {
+  if (!d) return;
+  state.adminTab = 'agenda';
+  state.adminDay = d;
+  saveUiPrefs();
+  render();
+}
 function shiftAdminDay(delta) { state.adminDay = addDays(state.adminDay, delta, ARG_TZ); saveUiPrefs(); render(); }
 function goToTodayAdmin() { state.adminDay = parts(new Date(), ARG_TZ).date; saveUiPrefs(); render(); }
 function setCompareTz(tz) { state.compareTz = tz; saveUiPrefs(); render(); toast(tz ? 'Comparando con ' + countryMeta(tz).short : 'Solo Argentina'); }
 function setPatientSearch(val) {
   state.patientSearch = val;
-  const grid = document.getElementById('admin-patients-grid');
-  const countEl = document.getElementById('admin-patients-count');
-  if (grid) {
-    const filtered = filterStudentsList(state.students, {
-      query: state.patientSearch,
-      countries: getActiveCountries()
-    });
-    grid.innerHTML = renderAdminPatientsCardsHTML(filtered);
-    if (countEl) countEl.textContent = `${filtered.length} de ${state.students.length}`;
-  } else {
+  if (!patchAdminPatientsInPlace()) {
+    render();
+  }
+}
+function clearPatientSearch() {
+  state.patientSearch = '';
+  const input = document.getElementById('admin-patients-search');
+  if (input) {
+    input.value = '';
+    if (typeof input.focus === 'function') input.focus();
+  }
+  if (!patchAdminPatientsInPlace()) {
     render();
   }
 }
@@ -3391,33 +3617,37 @@ function render(options = {}) {
     const st = currentStudent();
     document.getElementById('app').innerHTML = `
       <header class="bg-[#FCF9FB]/85 backdrop-blur-md border-b border-hairline sticky top-0 z-30">
-        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
             ${st ? `
+              <div class="w-9 h-9 rounded-full monogram flex items-center justify-center text-xs font-semibold shrink-0">${escHtml(initialsOf(st))}</div>
               <div class="min-w-0">
                 <div class="serif text-base sm:text-lg leading-tight truncate text-[#2E1A47]">${escHtml(fullName(st))}</div>
-                <div class="text-[11px] text-muted truncate">${escHtml(countryMeta(st.residenceTz).short)}</div>
+                <div class="text-[11px] text-muted truncate flex items-center gap-1.5"><span>${escHtml(countryMeta(st.residenceTz).short)}</span></div>
               </div>
             ` : `
+              <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="36" height="36" class="w-9 h-9 rounded-full object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(46,26,71,0.06)]" />
               <div class="min-w-0">
-                <div class="serif text-base sm:text-lg leading-tight truncate text-[#2E1A47]">Consultorio</div>
-                <div class="text-[11px] text-muted truncate">Panel de Administración</div>
+                <div class="serif text-base sm:text-lg leading-tight truncate text-[#2E1A47]">Panel de Administración</div>
               </div>
             `}
           </div>
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button onclick="logout()" class="btn-ghost bg-white px-3.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium">Salir</button>
+            <button onclick="logout()" class="btn-ghost bg-white px-3.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium inline-flex items-center gap-1.5">${ICON.logOut}<span>Salir</span></button>
           </div>
         </div>
       </header>
       <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-9${viewAnimClass()}">${!state.isOnline ? '<div id="offline-banner" role="alert" class="mb-4 px-4 py-3 rounded-2xl bg-[#FFF3F0] border border-[#F2CAC2] text-[#8F3A2B] text-xs font-medium flex items-center justify-between gap-3"><span>Sin conexión a internet. Las reservas y cambios están bloqueados hasta recuperar la red.</span></div>' : ''}${state.uncertainBooking ? '<div id="uncertain-booking-banner" role="status" class="mb-4 px-4 py-3 rounded-2xl tint-clay border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"><span>Se cortó la conexión durante tu reserva. Verifica el estado antes de volver a reservar para evitar duplicados.</span><button type="button" onclick="reconcileUncertainBooking()" class="btn-ghost bg-white min-h-[34px] px-3 py-1 rounded-xl text-xs font-medium shrink-0">Verificar estado</button></div>' : ''}${state.session.role === 'student' ? getStudentHTML() : getAdminHTML()}</main>
       ${getMobileBottomNavHTML()}`;
 
-    const ensureActive = _ensureActiveChipVisible;
+    const ensureActive = _ensureActiveChipVisible || prevStripScroll === null;
+    const smoothChip = _smoothScrollActiveChip;
     _ensureActiveChipVisible = false;
+    _smoothScrollActiveChip = false;
     scheduleStripSync('student-date-strip', {
-      restoreScroll: ensureActive ? null : prevStripScroll,
-      ensureActive
+      restoreScroll: prevStripScroll,
+      ensureActive,
+      smooth: smoothChip
     });
 
     if (_scrollToSlotsAfterRender) {
@@ -3449,6 +3679,10 @@ function renderLanding() {
           <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="48" height="48" class="w-10 h-10 sm:w-12 sm:h-12 rounded-full object-contain shrink-0 drop-shadow-[0_2px_6px_rgba(46,26,71,0.06)]" />
           <span class="serif text-[1.05rem] sm:text-xl leading-tight text-[#2E1A47] truncate">Terapia Familiar y Consejería</span>
         </div>
+        <div class="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/80 border border-hairline text-[11px] text-secondary shrink-0">
+          <span class="text-[#7D4EB0]">${ICON.globe}</span>
+          <span>Sesiones online</span>
+        </div>
         <button id="mobile-auth-trigger" type="button" onclick="toggleMobileAuthPanel()"
           aria-haspopup="dialog" aria-expanded="${state.mobileAuthOpen ? 'true' : 'false'}" aria-controls="auth-panel"
           aria-label="${state.mobileAuthOpen ? 'Cerrar panel de ingreso' : 'Ingresar o crear usuario'}"
@@ -3464,53 +3698,53 @@ function renderLanding() {
       <!-- Columna editorial -->
       <section class="lg:col-span-7 space-y-8 sm:space-y-10">
         <div>
-          <p class="text-[11px] font-medium uppercase tracking-[0.14em] text-[#D46250] mb-3.5">Consejería familiar y acompañamiento online</p>
-          <h1 class="serif text-[2rem] sm:text-[2.75rem] text-[#2E1A47] leading-[1.15] font-normal">
+          <h1 class="serif text-[2rem] sm:text-[2.75rem] text-[#2E1A47] leading-[1.14] font-normal">
             Un espacio de escucha <em class="italic text-[#6D3B9E]">sereno</em> y cercano, en el país que estés.
           </h1>
           <p class="text-secondary mt-4 sm:mt-5 leading-relaxed text-sm sm:text-[15px] max-w-xl">
-            <strong class="text-[#2E1A47] font-medium">Flavia Intorre</strong> — Licenciada en Terapia Familiar y Consejería, especialista en neuropsicoeducación, reprogramación de traumas e inteligencia emocional. Acompaño procesos individuales, de pareja y familias desde la terapia familiar sistémica, integrando una mirada espiritual arraigada en principios bíblicos y de gracia para restaurar vínculos, resignificar historias y construir cambios sostenibles.
+            <strong class="text-[#2E1A47] font-semibold">Flavia Intorre</strong> — Licenciada en Terapia Familiar y Consejería, especialista en neuropsicoeducación, reprogramación de traumas e inteligencia emocional. Acompaño procesos individuales, de pareja y familias desde la terapia familiar sistémica, integrando una mirada espiritual arraigada en principios bíblicos y de gracia para restaurar vínculos, resignificar historias y construir cambios sostenibles.
           </p>
         </div>
 
         <!-- Fotografías serenas -->
         <div class="grid grid-cols-2 gap-3.5 sm:gap-5">
           <figure class="group">
-            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#F4EEF9] border border-hairline">
-              <img src="/images/flavia-1.jpg" width="900" height="1192" decoding="async" fetchpriority="high" alt="Flavia Intorre en sesión online" class="w-full h-full object-cover object-[50%_60%] transition duration-700 group-hover:scale-[1.02]" />
+            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#F4EEF9] border border-hairline shadow-[0_12px_28px_-18px_rgba(46,26,71,0.22)] ring-1 ring-inset ring-[#2E1A47]/5">
+              <img src="/images/flavia-1.jpg" width="900" height="1192" decoding="async" fetchpriority="high" alt="Flavia Intorre en sesión online" class="w-full h-full object-cover object-[50%_30%] transition duration-700 group-hover:scale-[1.025]" />
             </div>
-            <figcaption class="mt-2.5 px-0.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
-              <span class="text-xs font-medium text-[#2E1A47]">Flavia Intorre</span>
-              <span class="text-[11px] text-muted">Consejería familiar online</span>
-            </figcaption>
           </figure>
           <figure class="group">
-            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#FFF3EF] border border-hairline">
-              <img src="/images/flavia-2.jpg" width="900" height="1194" decoding="async" fetchpriority="high" alt="Espacio de acompañamiento online de Flavia Intorre" class="w-full h-full object-cover object-[50%_25%] transition duration-700 group-hover:scale-[1.02]" />
+            <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#FFF3EF] border border-hairline shadow-[0_12px_28px_-18px_rgba(46,26,71,0.22)] ring-1 ring-inset ring-[#2E1A47]/5">
+              <img src="/images/flavia-2.jpg" width="900" height="1194" decoding="async" fetchpriority="high" alt="Espacio de acompañamiento online de Flavia Intorre" class="w-full h-full object-cover object-[50%_25%] transition duration-700 group-hover:scale-[1.025]" />
             </div>
-            <figcaption class="mt-2.5 px-0.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
-              <span class="text-xs font-medium text-[#2E1A47]">Fijas o sueltas</span>
-              <span class="text-[11px] text-muted">A tu ritmo</span>
-            </figcaption>
           </figure>
         </div>
 
         <!-- Detalles editoriales con línea fina -->
         <div class="grid sm:grid-cols-3 gap-6 pt-6 border-t border-hairline">
-          <div>
-            <div class="text-[11px] font-medium tracking-[0.1em] text-[#D46250] tabular">01</div>
-            <div class="text-sm font-medium text-[#2E1A47] mt-1">Tu hora local</div>
-            <p class="text-xs text-muted mt-1.5 leading-relaxed">Conversión exacta al país donde resides, incluyendo cambios horarios estacionales.</p>
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] font-semibold tracking-[0.1em] text-[#D46250] tabular">01</span>
+              <span class="h-px w-5 bg-[#F3CBBF]"></span>
+            </div>
+            <div class="text-sm font-medium text-[#2E1A47] pt-0.5">Tu hora local</div>
+            <p class="text-xs text-muted leading-relaxed">Conversión exacta al país donde resides, incluyendo cambios horarios estacionales.</p>
           </div>
-          <div>
-            <div class="text-[11px] font-medium tracking-[0.1em] text-[#7D4EB0] tabular">02</div>
-            <div class="text-sm font-medium text-[#2E1A47] mt-1">Modalidad flexible</div>
-            <p class="text-xs text-muted mt-1.5 leading-relaxed">${hasDbRules && state.rules.duration ? `Sesiones sueltas o espacios fijos semanales de ${state.rules.duration} minutos.` : 'Sesiones sueltas o espacios fijos semanales adaptados a tu proceso.'}</p>
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] font-semibold tracking-[0.1em] text-[#7D4EB0] tabular">02</span>
+              <span class="h-px w-5 bg-[#DECBE9]"></span>
+            </div>
+            <div class="text-sm font-medium text-[#2E1A47] pt-0.5">Modalidad flexible</div>
+            <p class="text-xs text-muted leading-relaxed">${hasDbRules && state.rules.duration ? `Sesiones sueltas o espacios fijos semanales de ${state.rules.duration} minutos.` : 'Sesiones sueltas o espacios fijos semanales adaptados a tu proceso.'}</p>
           </div>
-          <div>
-            <div class="text-[11px] font-medium tracking-[0.1em] text-[#D46250] tabular">03</div>
-            <div class="text-sm font-medium text-[#2E1A47] mt-1">Gestión simple</div>
-            <p class="text-xs text-muted mt-1.5 leading-relaxed">${hasDbRules && state.rules.minHours != null ? `Recordatorio por WhatsApp, calendario y cambios hasta ${state.rules.minHours} hs antes.` : 'Recordatorio por WhatsApp, calendario y gestión flexible de tus turnos.'}</p>
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] font-semibold tracking-[0.1em] text-[#D46250] tabular">03</span>
+              <span class="h-px w-5 bg-[#F3CBBF]"></span>
+            </div>
+            <div class="text-sm font-medium text-[#2E1A47] pt-0.5">Gestión simple</div>
+            <p class="text-xs text-muted leading-relaxed">${hasDbRules && state.rules.minHours != null ? `Recordatorio por WhatsApp, calendario y cambios hasta ${state.rules.minHours} hs antes.` : 'Recordatorio por WhatsApp, calendario y gestión flexible de tus turnos.'}</p>
           </div>
         </div>
       </section>
@@ -3522,7 +3756,7 @@ function renderLanding() {
       ? 'fixed inset-0 z-50 flex justify-end bg-[#2E1A47]/35 backdrop-blur-[3px]'
       : 'hidden'} lg:block lg:col-span-5 lg:sticky lg:top-24 lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none">
         <aside id="auth-panel"
-          class="scroll-mt-24 surface w-[min(92vw,400px)] lg:w-auto h-full lg:h-auto max-h-[100dvh] lg:max-h-none overflow-y-auto lg:overflow-visible overscroll-contain rounded-l-3xl rounded-r-none lg:rounded-3xl p-5 sm:p-7 lg:p-8 safe-pb lg:pb-8 ${animateDrawer ? 'animate-drawer-right' : ''}">
+          class="scroll-mt-24 surface w-[min(92vw,400px)] lg:w-auto h-full lg:h-auto max-h-[100dvh] lg:max-h-none overflow-y-auto lg:overflow-visible overscroll-contain thin-scroll rounded-l-3xl rounded-r-none lg:rounded-3xl p-5 sm:p-7 lg:p-8 safe-pb lg:pb-8 ${animateDrawer ? 'animate-drawer-right' : ''}">
           <!-- Encabezado de cierre solo mobile -->
           <div class="lg:hidden flex items-center justify-between gap-3 pb-4 mb-5 border-b border-hairline">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -3536,6 +3770,8 @@ function renderLanding() {
               class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
           </div>
 
+          ${!state.isOnline ? '<div role="alert" class="mb-4 px-3.5 py-2.5 rounded-xl bg-[#FFF3F0] border border-[#F2CAC2] text-[#8F3A2B] text-[11px] font-medium leading-relaxed">Sin conexión a internet. Reconéctate para ingresar o crear tu usuario.</div>' : ''}
+
           ${state.showAdminLogin ? (state.showAdminRecovery ? `
             <button type="button" onclick="toggleAdminRecovery(false)" class="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[32px] text-xs text-[#6D3B9E] hover:text-[#4C2474] font-medium mb-4 transition">
               ${ICON.arrowLeft}<span>Volver al ingreso</span>
@@ -3548,7 +3784,7 @@ function renderLanding() {
                 <input id="adm-recovery-email" type="email" autocomplete="email" required value="${escHtml(state.adminRecoveryEmail || '')}" oninput="setAdminRecoveryEmail(this.value)" placeholder="contacto@consejeriafamiliar.online" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
                 ${ADMIN_EMAIL ? '<p class="text-[11px] text-muted mt-1.5 leading-relaxed">Viene preestablecido el correo configurado, pero podés editarlo si querés usar otro.</p>' : ''}
               </div>
-              <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Enviando enlace...' : 'Enviar enlace por mail'}</button>
+              <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Enviando enlace...</span>` : 'Enviar enlace por mail'}</button>
             </form>
           ` : `
             <button type="button" onclick="toggleAdminLogin(false)" class="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[32px] text-xs text-[#6D3B9E] hover:text-[#4C2474] font-medium mb-4 transition">
@@ -3566,9 +3802,12 @@ function renderLanding() {
                   <label for="adm-pass" class="block text-xs font-medium text-secondary">Contraseña</label>
                   <button type="button" onclick="openAdminRecovery()" class="text-[11px] text-[#6D3B9E] hover:underline font-medium">¿Olvidaste tu contraseña?</button>
                 </div>
-                <input id="adm-pass" type="password" autocomplete="current-password" minlength="6" required placeholder="••••••••" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
+                <div class="relative">
+                  <input id="adm-pass" type="${state.showAdminPass ? 'text' : 'password'}" autocomplete="current-password" minlength="6" required placeholder="••••••••" class="field w-full min-h-[46px] sm:min-h-[44px] pl-3.5 pr-11 py-2.5 rounded-xl text-sm" />
+                  <button id="adm-pass-toggle" type="button" onclick="toggleAdminPassVisibility()" aria-label="${state.showAdminPass ? 'Ocultar contraseña' : 'Mostrar contraseña'}" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${state.showAdminPass ? ICON.eyeOff : ICON.eye}</button>
+                </div>
               </div>
-              <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Ingresando...' : 'Ingresar al panel'}</button>
+              <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Ingresando...</span>` : 'Ingresar al panel'}</button>
             </form>
           `) : `
             <div role="tablist" aria-label="Tipo de acceso" class="grid grid-cols-2 p-1 rounded-xl bg-[#F6F0FA] border border-[#E8DCF1] mb-6">
@@ -3578,13 +3817,13 @@ function renderLanding() {
 
             ${state.authTab === 'login' ? `
               <h2 class="serif text-2xl text-[#2E1A47]">Ingresar con tu DNI</h2>
-              <p class="text-xs text-muted mt-1">Sin contraseñas. Consulta horarios disponibles y gestiona tus sesiones.</p>
+              <p class="text-xs text-muted mt-1 leading-relaxed">Sin contraseñas. Consulta horarios disponibles y gestiona tus sesiones.</p>
               <form onsubmit="handleLogin(event)" class="mt-5 space-y-4">
                 <div>
                   <label for="log-dni" class="block text-xs font-medium text-secondary mb-1.5">DNI</label>
                   <input id="log-dni" type="text" inputmode="numeric" autocomplete="off" required value="${escHtml(state.loginDni || '')}" placeholder="Ej. 34567890 (sin puntos)" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
                 </div>
-                <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Ingresando...' : 'Ingresar'}</button>
+                <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Ingresando...</span>` : 'Ingresar'}</button>
               </form>
               <p class="text-[11px] text-muted mt-4 text-center">
                 ¿Es tu primera vez?
@@ -3592,7 +3831,7 @@ function renderLanding() {
               </p>
             ` : `
               <h2 class="serif text-2xl text-[#2E1A47]">Crear usuario</h2>
-              <p class="text-xs text-muted mt-1">Completa tus datos una sola vez, sin contraseñas. Luego ingresarás solo con tu DNI.</p>
+              <p class="text-xs text-muted mt-1 leading-relaxed">Completa tus datos una sola vez, sin contraseñas. Luego ingresarás solo con tu DNI.</p>
               <form onsubmit="handleRegister(event)" class="mt-5 space-y-3.5">
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div><label for="reg-name" class="block text-xs font-medium text-secondary mb-1">Nombre</label><input id="reg-name" autocomplete="given-name" required value="${escHtml(draft.firstName || '')}" placeholder="Tu nombre" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" /></div>
@@ -3612,12 +3851,11 @@ function renderLanding() {
                     ${renderCountryOptionsHTML(defaultRegTz, { includePlaceholder: true })}
                   </select>
                 </div>
-                <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Creando sesión...' : 'Crear sesión e ingresar'}</button>
+                <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Creando sesión...</span>` : 'Crear sesión e ingresar'}</button>
               </form>
             `}
 
-            <div class="mt-6 pt-4 border-t border-hairline flex items-center justify-between gap-2 text-[11px] text-muted">
-              <span>Acceso simple solo con DNI</span>
+            <div class="mt-6 pt-4 border-t border-hairline flex items-center justify-end gap-2 text-[11px] text-muted">
               <button type="button" onclick="${HAS_DEV_QUICK_ADMIN ? 'handleDevQuickAdminLogin()' : 'toggleAdminLogin(true)'}" ${state.busy ? 'disabled' : ''} title="${HAS_DEV_QUICK_ADMIN ? 'Ingreso directo a administración (DEV)' : 'Acceso administración'}" class="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-0 text-muted hover:text-[#5B2E87] transition shrink-0 disabled:opacity-50">
                 ${ICON.lock}<span>${HAS_DEV_QUICK_ADMIN && state.busy ? 'Ingresando...' : 'Administración'}</span>
               </button>
@@ -3636,10 +3874,20 @@ function getStudentHTML() {
   const allSlots = state.rulesLoadedFromDb ? getFreeSlots(effectiveViewTz, null, true) : [];
   const byDate = {};
   allSlots.forEach(s => { (byDate[s.cliDate] = byDate[s.cliDate] || []).push(s); });
-  const dates = Object.keys(byDate);
-  if (!state.selectedDate || !byDate[state.selectedDate]) state.selectedDate = dates[0] || null;
-  const daySlots = state.selectedDate ? byDate[state.selectedDate] : [];
-  const morning = daySlots.filter(s => s.cliMins < 720), afternoon = daySlots.filter(s => s.cliMins >= 720);
+  const availableDates = Object.keys(byDate);
+  const todayView = parts(new Date(), effectiveViewTz).date;
+  const maxDaysWindow = Math.max(0, Number(state.rules.maxDays) || 0);
+  const windowDatesSet = new Set(availableDates);
+  if (state.rulesLoadedFromDb && maxDaysWindow > 0) {
+    for (let i = 0; i <= maxDaysWindow; i++) {
+      windowDatesSet.add(addDays(todayView, i, effectiveViewTz));
+    }
+  }
+  const allWindowDates = [...windowDatesSet].sort();
+  if (!state.selectedDate || !windowDatesSet.has(state.selectedDate)) {
+    state.selectedDate = availableDates[0] || allWindowDates[0] || null;
+  }
+  const daySlots = state.selectedDate ? (byDate[state.selectedDate] || []) : [];
 
   const allMy = state.appts.filter(a => a.studentId === st.id).sort((a, b) => new Date(a.start) - new Date(b.start));
   const futureMy = allMy.filter(isFutureActive);
@@ -3648,6 +3896,7 @@ function getStudentHTML() {
   if (state.receipt) {
     const a = state.receipt, cm = countryMeta(a.tz), pC = parts(a.start, a.tz), pA = parts(a.start, ARG_TZ);
     const seriesCount = getSeriesActiveCount(a);
+    const showArgRef = a.tz !== ARG_TZ;
     return `
       <div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8 text-center${viewAnimClass()}">
         <div class="w-11 h-11 rounded-full monogram flex items-center justify-center mx-auto">
@@ -3660,7 +3909,7 @@ function getStudentHTML() {
           <div class="text-[11px] font-medium uppercase tracking-[0.08em] text-[#7D4EB0]">Tu horario · ${cm.short}</div>
           <div class="text-2xl font-semibold text-[#2E1A47] tabular mt-1">${pC.time} hs</div>
           <div class="text-sm text-secondary mt-0.5">${fmtDate(pC.date, a.tz, true)}</div>
-          <div class="pt-3 mt-3 border-t border-[#E8DDF1] text-xs text-muted tabular">Referencia Argentina: <span class="text-[#2E1A47] font-medium">${pA.time} hs</span> (${fmtDate(pA.date, ARG_TZ)})</div>
+          ${showArgRef ? `<div class="pt-3 mt-3 border-t border-[#E8DDF1] text-xs text-muted tabular">Referencia Argentina: <span class="text-[#2E1A47] font-medium">${pA.time} hs</span> (${fmtDate(pA.date, ARG_TZ)})</div>` : ''}
         </div>
 
         ${getRemindersPanelHTML(a)}
@@ -3669,6 +3918,9 @@ function getStudentHTML() {
           <button onclick="openCambiarTurno('${a.id}','student')" class="btn-ghost bg-white w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Cambiar turno</button>
           <button onclick="clearReceipt()" class="btn-primary w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Volver a la agenda</button>
         </div>
+        <button type="button" onclick="setStudentTab('my')" class="mt-3.5 inline-flex items-center gap-1 text-xs font-medium text-[#6D3B9E] hover:text-[#4C2474] hover:underline transition">
+          <span>Ver todos mis turnos</span>${ICON.chevronRight}
+        </button>
       </div>`;
   }
 
@@ -3685,30 +3937,38 @@ function getStudentHTML() {
   if (state.studentTab === 'profile') {
     return nav + `
       <div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8${viewAnimClass()}">
-        <div>
-          <h2 class="serif text-2xl text-[#2E1A47]">Mi perfil</h2>
-          <p class="text-xs text-muted mt-1">Tu país de residencia ajusta automáticamente la agenda.</p>
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-full monogram flex items-center justify-center text-sm font-semibold shrink-0">${escHtml(initialsOf(st))}</div>
+            <div class="min-w-0">
+              <h2 class="serif text-2xl text-[#2E1A47] leading-tight">Mi perfil</h2>
+              <p class="text-xs text-muted mt-0.5">Tu país de residencia ajusta automáticamente la agenda.</p>
+            </div>
+          </div>
+          <span class="shrink-0 inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${st.processStatus === 'Alta' ? 'tint-clay' : 'tint-plum'}">
+            <span class="w-1.5 h-1.5 rounded-full ${st.processStatus === 'Alta' ? 'bg-[#E26D5A]' : 'bg-[#7A49AC]'}"></span>${escHtml(st.processStatus || 'Activo')}
+          </span>
         </div>
 
-        <div class="mt-5 p-4 rounded-2xl bg-[#FAF7FC] border border-hairline grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
-          <div><div class="text-[11px] text-muted">Nombre y apellido</div><div class="font-medium text-[#2E1A47] mt-0.5">${escHtml(fullName(st))}</div></div>
+        <div class="mt-5 p-4 rounded-2xl bg-[#FAF7FC] border border-hairline grid grid-cols-2 sm:grid-cols-3 gap-y-3 gap-x-4 text-xs">
+          <div class="col-span-2 sm:col-span-1"><div class="text-[11px] text-muted">Nombre y apellido</div><div class="font-medium text-[#2E1A47] mt-0.5">${escHtml(fullName(st))}</div></div>
           <div><div class="text-[11px] text-muted">DNI</div><div class="font-medium text-[#2E1A47] mt-0.5 tabular">${escHtml(st.dni)}</div></div>
-          <div><div class="text-[11px] text-muted">Nacimiento</div><div class="font-medium text-[#2E1A47] mt-0.5 tabular">${escHtml(st.birthDate)}</div></div>
-          <div><div class="text-[11px] text-muted">Zona actual</div><div class="font-medium text-[#2E1A47] mt-0.5">${escHtml(resMeta.short)}</div></div>
+          <div><div class="text-[11px] text-muted">Nacimiento</div><div class="font-medium text-[#2E1A47] mt-0.5 tabular">${escHtml(formatBirthDateEs(st.birthDate))}</div></div>
         </div>
 
         <form onsubmit="saveStudentProfile(event)" class="mt-5 space-y-4">
           <div>
-            <label class="block text-xs font-medium text-secondary mb-1.5">Mail</label>
+            <label for="prof-email" class="block text-xs font-medium text-secondary mb-1.5">Mail</label>
             <input id="prof-email" type="email" required value="${escHtml(st.email)}" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-medium text-secondary mb-1.5">País donde resides</label>
+            <label for="prof-tz" class="block text-xs font-medium text-secondary mb-1.5">País donde resides</label>
             <select id="prof-tz" class="field field-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm">
               ${renderCountryOptionsHTML(st.residenceTz)}
             </select>
+            <p class="text-[11px] text-muted mt-1.5">Los cambios se aplican de inmediato a tu disponibilidad y recordatorios.</p>
           </div>
-          <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl text-sm font-medium mt-1 disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar cambios'}</button>
+          <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl text-sm font-medium mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Guardando...</span>` : 'Guardar cambios'}</button>
         </form>
 
         <div class="mt-6 pt-4 border-t border-hairline text-center text-[11px] text-muted tabular">
@@ -3719,6 +3979,8 @@ function getStudentHTML() {
 
   if (state.studentTab === 'my') {
     const visibleMy = allMy.filter(a => isInCurrentWeek(a.start, effectiveViewTz) || isFutureActive(a));
+    const activeUpcomingMy = visibleMy.filter(a => a.status !== 'Cancelado' && new Date(a.end).getTime() > Date.now());
+    const historyWeekMy = visibleMy.filter(a => a.status === 'Cancelado' || new Date(a.end).getTime() <= Date.now());
     const hasMinHours = state.rulesLoadedFromDb && Number.isFinite(state.rules.minHours);
     const hasWa = Boolean(getWhatsAppNumber());
     const renderCard = a => {
@@ -3729,42 +3991,50 @@ function getStudentHTML() {
       const hoursUntil = (new Date(a.start).getTime() - Date.now()) / 3600000;
       const canModify = !isCancelled && (!hasMinHours || hoursUntil >= state.rules.minHours);
       const isLockedSoon = !isCancelled && !isPast && hasMinHours && hoursUntil < state.rules.minHours;
+      const relDay = !isMuted ? relativeDayLabel(pC.date, effectiveViewTz) : '';
+      const argDiffBadge = effectiveViewTz !== ARG_TZ ? formatDayOffsetBadge(calendarDayDiff(pC.date, pA.date)) : '';
 
       return `
-        <div class="${isMuted ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]' : 'surface'} rounded-2xl p-5 sm:p-6">
+        <div class="${isMuted ? 'bg-[#F6F4F8] border border-[#E7E2EC] text-[#847494]' : 'surface'} rounded-2xl p-5 sm:p-6">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-neutral'}">${a.modality === 'fija' ? `Fija · ${a.recurrence}` : 'Suelta'}</span>
-                ${a.isLastSession ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-plum'}">Última sesión</span>` : ''}
+                ${isCancelled
+          ? '<span class="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full border bg-[#EFEBF2] border-[#DFD8E6] text-[#7A6B88] font-medium">Cancelado</span>'
+          : isPast
+            ? '<span class="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full border bg-[#EFEBF2] border-[#DFD8E6] text-[#7A6B88] font-medium">Finalizada</span>'
+            : '<span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border tint-sage font-medium"><span class="w-1.5 h-1.5 rounded-full bg-[#3C8A63]"></span>Confirmado</span>'}
+                ${relDay ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full border tint-clay font-medium">${relDay}</span>` : ''}
+                <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#EFEBF2] border-[#DFD8E6] text-[#847494]' : 'tint-neutral'}">${a.modality === 'fija' ? `Fija · ${a.recurrence}` : 'Suelta'}</span>
+                ${a.isLastSession ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#EFEBF2] border-[#DFD8E6] text-[#847494]' : 'tint-plum'}">Última sesión</span>` : ''}
               </div>
-              <div class="text-xl font-semibold mt-3 tabular ${isMuted ? 'text-[#8E8E98]' : 'text-[#2E1A47]'}">${pC.time} hs <span class="text-xs font-normal ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">· ${viewMeta.short}</span></div>
-              <div class="text-sm mt-0.5 ${isMuted ? 'text-[#8E8E98]' : 'text-secondary'}">${fmtDate(pC.date, effectiveViewTz, true)}</div>
-              <div class="text-xs mt-1.5 tabular ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})</div>
+              <div class="text-xl font-semibold mt-3 tabular ${isMuted ? 'text-[#847494]' : 'text-[#2E1A47]'}">${pC.time} hs <span class="text-xs font-normal ${isMuted ? 'text-[#9D90AA]' : 'text-muted'}">· ${viewMeta.short}</span></div>
+              <div class="text-sm mt-0.5 ${isMuted ? 'text-[#847494]' : 'text-secondary'}">${fmtDate(pC.date, effectiveViewTz, true)}</div>
+              ${effectiveViewTz !== ARG_TZ ? `<div class="text-xs mt-1.5 tabular ${isMuted ? 'text-[#9D90AA]' : 'text-muted'}">Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})${argDiffBadge ? ` · ${argDiffBadge}` : ''}</div>` : ''}
             </div>
 
             ${!isCancelled && !isPast ? `
               <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
-                <button ${!canModify ? 'disabled' : ''} onclick="openCambiarTurno('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#E2D3EE] bg-white hover:bg-[#FAF6FD] hover:border-[#B895DA] text-[#5B2E87]' : 'border-[#E4E4E7] bg-[#F4F4F6] text-[#A1A1AA] cursor-not-allowed'}">Cambiar</button>
-                <button ${!canModify ? 'disabled' : ''} onclick="openCancelFlow('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#F2CAC2] bg-white text-[#B84747] hover:bg-[#FFF5F4] hover:border-[#E28D80]' : 'border-[#E4E4E7] bg-[#F4F4F6] text-[#A1A1AA] cursor-not-allowed'}">Cancelar</button>
+                <button ${!canModify ? 'disabled' : ''} onclick="openCambiarTurno('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#E2D3EE] bg-white hover:bg-[#FAF6FD] hover:border-[#B895DA] text-[#5B2E87]' : 'border-[#E6E0EC] bg-[#F6F4F8] text-[#A295AE] cursor-not-allowed'}">Cambiar</button>
+                <button ${!canModify ? 'disabled' : ''} onclick="openCancelFlow('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#F2CAC2] bg-white text-[#B84747] hover:bg-[#FFF5F4] hover:border-[#E28D80]' : 'border-[#E6E0EC] bg-[#F6F4F8] text-[#A295AE] cursor-not-allowed'}">Cancelar</button>
               </div>` : ''}
           </div>
 
           ${!isCancelled && !isPast ? `
             <div class="mt-4 pt-3.5 border-t border-hairline flex flex-wrap items-center gap-2">
               ${hasWa ? `
-              <a href="${escHtml(buildWhatsAppReminderUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo WhatsApp con tu recordatorio para Flavia')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#F5F5F6] border border-[#E4E4E7] text-xs font-medium text-[#52525B] hover:text-[#27272A] transition">
-                Enviar por WhatsApp →
+              <a href="${escHtml(buildWhatsAppReminderUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo WhatsApp con tu recordatorio para Flavia')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F4FBF6] hover:bg-[#E7F6EC] border border-[#CBEBD6] text-xs font-medium text-[#1D7A41] transition">
+                <span class="text-[#25D366]">${ICON.whatsapp}</span><span>Enviar por WhatsApp</span>
               </a>` : ''}
-              <a href="${escHtml(buildGoogleCalendarUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo Google Calendar con fecha y hora')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#F5F5F6] border border-[#E4E4E7] text-xs font-medium text-[#52525B] hover:text-[#27272A] transition">
-                Google Calendar →
+              <a href="${escHtml(buildGoogleCalendarUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo Google Calendar con fecha y hora')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF6FD] border border-[#E5D7EF] hover:border-[#C3A6DF] text-xs font-medium text-[#5B2E87] transition">
+                <span>${ICON.calendar}</span><span>Google Calendar</span>
               </a>
             </div>` : ''}
 
           ${isLockedSoon ? `
-            <div class="mt-3 flex items-center gap-1.5 text-xs font-medium text-[#D46250]">
+            <div class="mt-3 px-3 py-2 rounded-xl tint-clay border flex items-center gap-2 text-xs font-medium text-[#B54D3B]">
               ${ICON.clock}
-              <span>Faltan menos de ${state.rules.minHours} hs</span>
+              <span>Faltan menos de ${state.rules.minHours} hs para la sesión · Los cambios online ya no están disponibles.</span>
             </div>` : ''}
         </div>`;
     };
@@ -3782,11 +4052,23 @@ function getStudentHTML() {
         </div>
         ${visibleMy.length === 0
         ? `<div class="surface rounded-2xl p-10 text-center">
+              <div class="w-11 h-11 rounded-full monogram flex items-center justify-center mx-auto mb-3">${ICON.calendar}</div>
               <p class="serif text-lg text-[#2E1A47]">Sin sesiones registradas</p>
-              <p class="text-xs text-muted mt-1">Cuando quieras coordinar un encuentro, elige un horario desde Reservar.</p>
-              <button onclick="setStudentTab('book')" class="btn-primary mt-4 px-4 py-2 rounded-xl text-xs font-medium">Ver disponibilidad</button>
+              <p class="text-xs text-muted mt-1 max-w-xs mx-auto leading-relaxed">Cuando quieras coordinar un encuentro, elige un día y horario desde Reservar.</p>
+              <button onclick="setStudentTab('book')" class="btn-primary mt-5 px-5 py-2.5 rounded-xl text-xs font-medium">Ver disponibilidad</button>
             </div>`
-        : `<div class="space-y-3">${visibleMy.map(a => renderCard(a)).join('')}</div>`}
+        : `<div class="space-y-6">
+            ${activeUpcomingMy.length > 0 ? `
+              <div class="space-y-3">
+                ${historyWeekMy.length > 0 ? `<div class="text-[11px] font-medium uppercase tracking-[0.08em] text-[#5B2E87] px-1">Próximos encuentros (${activeUpcomingMy.length})</div>` : ''}
+                ${activeUpcomingMy.map(a => renderCard(a)).join('')}
+              </div>` : ''}
+            ${historyWeekMy.length > 0 ? `
+              <div class="space-y-3">
+                <div class="text-[11px] font-medium uppercase tracking-[0.08em] text-muted px-1">Esta semana · finalizadas o canceladas (${historyWeekMy.length})</div>
+                ${historyWeekMy.map(a => renderCard(a)).join('')}
+              </div>` : ''}
+          </div>`}
       </div>`;
   }
 
@@ -3809,7 +4091,6 @@ function getStudentHTML() {
           <h2 class="serif text-2xl sm:text-[1.7rem] mt-1.5 text-[#2E1A47] leading-tight">Reservar turno</h2>
 
           <div class="mt-3.5 sm:mt-4 space-y-2 text-xs text-secondary">
-            <div class="text-[#2E1A47] font-medium break-words">${escHtml(fullName(st))}</div>
             <div class="hidden sm:flex items-start gap-2 text-muted"><span class="mt-0.5 shrink-0">${ICON.clock}</span><span class="leading-snug">Duración: ${state.rules.duration} minutos</span></div>
             <div class="flex items-start gap-2 text-muted"><span class="mt-0.5 shrink-0">${ICON.info}</span><span class="leading-snug">Cambios hasta ${state.rules.minHours} hs antes</span></div>
           </div>
@@ -3851,7 +4132,7 @@ function getStudentHTML() {
             <div class="mt-4 p-4 rounded-2xl bg-[#FAF7FC] border border-[#E7DAF0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div class="text-base font-semibold text-[#2E1A47] tabular">${fmtDate(pC.date, effectiveViewTz, true)} · ${pC.time} hs</div>
-                <div class="text-xs text-muted mt-0.5 tabular">Hora en ${viewMeta.short} · Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})</div>
+                <div class="text-xs text-muted mt-0.5 tabular">${effectiveViewTz === ARG_TZ ? `Hora en ${viewMeta.short}` : `Hora en ${viewMeta.short} · Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})`}</div>
               </div>
               <span class="self-start sm:self-center text-[11px] px-2.5 py-1 rounded-full bg-white border border-[#E2D3EE] text-[#5B2E87] tabular shrink-0">${state.rules.duration} min</span>
             </div>
@@ -3871,44 +4152,54 @@ function getStudentHTML() {
                     <div class="mt-3 p-3.5 rounded-xl tint-neutral border space-y-1.5 text-xs">
                       <div class="flex items-center justify-between gap-2">
                         <span class="font-medium text-[#2E1A47]">Vista previa de encuentros (${viewMeta.short})</span>
-                        <span class="text-[11px] text-muted tabular">${availableSeriesCount} de ${seriesPreview.length} disponibles</span>
+                        <span class="text-[11px] tabular ${availableSeriesCount === 0 ? 'text-[#B84747] font-medium' : 'text-muted'}">${availableSeriesCount} de ${seriesPreview.length} disponibles</span>
                       </div>
-                      <div class="space-y-1 pt-1">
+                      <div class="space-y-1 pt-1 max-h-36 overflow-y-auto thin-scroll">
                         ${seriesPreview.map(o => `
                           <div class="flex items-center justify-between gap-2 tabular ${o.conflict || o.blocked ? 'text-[#B24C4C] line-through' : 'text-secondary'}">
                             <span>${fmtDate(o.cliDateStr, effectiveViewTz)} · ${o.cliTime} hs</span>
                             <span class="text-[11px] shrink-0">${o.blocked ? 'Feriado' : o.conflict ? 'Ocupado' : 'Disponible'}</span>
                           </div>`).join('')}
                       </div>
+                      ${availableSeriesCount > 0 && availableSeriesCount < seriesPreview.length
+              ? `<p class="text-[11px] text-muted pt-1.5 border-t border-hairline leading-relaxed">Se reservarán los ${availableSeriesCount} encuentros disponibles; las fechas bloqueadas u ocupadas se omiten automáticamente.</p>`
+              : ''}
                     </div>` : ''}
                 </div>` : ''}
 
               <div>
-                <label class="block text-xs font-medium text-secondary mb-1.5">Nota breve <span class="text-muted font-normal">(opcional)</span></label>
+                <label for="f-note" class="block text-xs font-medium text-secondary mb-1.5">Nota breve <span class="text-muted font-normal">(opcional)</span></label>
                 <input id="f-note" value="${escHtml(state.bookingNote || '')}" placeholder="Motivo o comentario breve" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
               </div>
 
-              <p class="text-[11px] text-muted leading-relaxed">Al confirmar se abrirá WhatsApp automáticamente con el aviso listo para enviar a Flavia y podrás guardarlo en Google Calendar.</p>
+              <p class="text-[11px] text-muted leading-relaxed">${getWhatsAppNumber() ? 'Al confirmar se abrirá WhatsApp automáticamente con el aviso listo para enviar a Flavia y podrás guardarlo en Google Calendar.' : 'Al confirmar recibirás el comprobante con los horarios y acceso directo para guardarlo en Google Calendar.'}</p>
 
-              <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm disabled:opacity-60">${!state.isOnline ? 'Sin conexión para confirmar' : state.busy ? 'Confirmando...' : 'Confirmar turno'}</button>
+              <button type="submit" ${state.busy || !state.isOnline || (state.rules.allowStudentFixed && selMod !== 'suelta' && availableSeriesCount === 0) ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60">${!state.isOnline ? 'Sin conexión para confirmar' : state.busy ? `${ICON.spinner}<span>Confirmando...</span>` : (state.rules.allowStudentFixed && selMod !== 'suelta' && availableSeriesCount > 1 ? `Confirmar serie (${availableSeriesCount} encuentros)` : 'Confirmar turno')}</button>
             </form>`;
     })() : `
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="text-xs font-medium text-[#2E1A47]"><span class="text-[#D46250] mr-1.5 tabular">01</span>Elige un día <span class="text-muted font-normal tabular">(${dates.length} disponibles)</span></div>
-            ${dates.length > 0 ? `
+            <div class="text-xs font-medium text-[#2E1A47]"><span class="text-[#D46250] mr-1.5 tabular">01</span>Elige un día <span class="text-muted font-normal tabular">(${availableDates.length} con turnos)</span></div>
+            ${allWindowDates.length > 0 ? `
               <button type="button" onclick="toggleShowAllDates()" class="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 py-1 rounded-xl border text-[11px] font-medium shrink-0 transition ${state.showAllDates ? 'btn-subtle' : 'bg-white border-[#E5D7EF] text-[#5B2E87] hover:border-[#B997DC] hover:bg-[#FAF6FD]'}">
                 ${ICON.calendar}
-                <span>${state.showAllDates ? 'Ver franja' : `Ver todos (${dates.length})`}</span>
+                <span>${state.showAllDates ? 'Ver franja' : 'Ver calendario'}</span>
               </button>` : ''}
           </div>
 
-          ${dates.length === 0 ? `
-            <p class="text-sm text-muted py-6 text-center">No hay días disponibles por el momento.</p>
+          ${allWindowDates.length === 0 ? `
+            <div class="py-8 px-4 text-center">
+              <div class="w-10 h-10 rounded-full monogram flex items-center justify-center mx-auto mb-3">${ICON.calendar}</div>
+              <p class="serif text-lg text-[#2E1A47]">No hay días disponibles por el momento</p>
+              <p class="text-xs text-muted mt-1 max-w-xs mx-auto leading-relaxed">Vuelve a consultar pronto o escríbenos si necesitas coordinar un horario especial.</p>
+              ${getWhatsAppNumber() ? `<a href="https://wa.me/${escHtml(getWhatsAppNumber())}?text=${encodeURIComponent('Hola Flavia, no encuentro horarios disponibles en la agenda online y quisiera consultar por un turno.')}" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F4FBF6] hover:bg-[#E7F6EC] border border-[#CBEBD6] text-xs font-medium text-[#1D7A41] transition"><span class="text-[#25D366]">${ICON.whatsapp}</span><span>Consultar por WhatsApp</span></a>` : ''}
+            </div>
           ` : state.showAllDates ? (() => {
-      const todayStr = parts(new Date(), effectiveViewTz).date;
-      const minMonth = dates[0].slice(0, 7);
-      const maxMonth = dates[dates.length - 1].slice(0, 7);
-      const fallbackMonth = (state.selectedDate || dates[0]).slice(0, 7);
+      const todayStr = todayView;
+      const minDateStr = allWindowDates[0];
+      const maxDateStr = allWindowDates[allWindowDates.length - 1];
+      const minMonth = minDateStr.slice(0, 7);
+      const maxMonth = maxDateStr.slice(0, 7);
+      const fallbackMonth = (state.selectedDate || availableDates[0] || minDateStr).slice(0, 7);
       const monthKey = (state.calendarMonth && state.calendarMonth >= minMonth && state.calendarMonth <= maxMonth)
         ? state.calendarMonth
         : fallbackMonth;
@@ -3917,6 +4208,8 @@ function getStudentHTML() {
         monthKey,
         minMonth,
         maxMonth,
+        minDateStr,
+        maxDateStr,
         byDate,
         myBookedDates,
         selectedDate: state.selectedDate,
@@ -3928,14 +4221,26 @@ function getStudentHTML() {
               <button type="button" data-strip-prev="student-date-strip" onclick="scrollDateStrip('student-date-strip', -1)" aria-label="Ver días anteriores"
                 class="flex shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
               <div id="student-date-strip" onscroll="syncDateStripArrows('student-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory py-2">
-                ${dates.map(d => {
+                ${allWindowDates.map(d => {
       const active = d === state.selectedDate;
       const ch = fmtDayChip(d, effectiveViewTz);
+      const hasSlots = (byDate[d]?.length || 0) > 0;
+      const hasMyAppt = myBookedDates.has(d);
+      const chipStyle = active
+        ? (hasSlots
+          ? 'btn-primary border-transparent shadow-[0_8px_18px_-10px_rgba(109,59,158,0.65)]'
+          : 'bg-[#EDE4F6] border-[#9B6BCE] text-[#4C2474]')
+        : (hasSlots
+          ? 'bg-white border-[#E8DDF0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47]'
+          : 'bg-[#FAF7FC] border-[#EFE7F4] hover:border-[#D9C6E4] text-[#9A8BA8]');
+      const wkColor = active ? (hasSlots ? 'text-white/75' : 'text-[#6D3B9E]') : (hasSlots ? 'text-muted' : 'text-[#B2A5BE]');
+      const monColor = active ? (hasSlots ? 'text-white/80' : 'text-[#6D3B9E]') : (hasSlots ? 'text-muted' : 'text-[#B2A5BE]');
       return `
-                    <button type="button" ${active ? 'data-date-chip-active="true"' : ''} onclick="setSelectedDate('${d}')" class="snap-start shrink-0 min-w-[74px] px-3 py-2.5 rounded-2xl border text-center transition active:scale-[0.97] ${active ? 'btn-primary border-transparent shadow-[0_8px_18px_-10px_rgba(109,59,158,0.65)]' : 'bg-white border-[#E8DDF0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47]'}">
-                      <div class="text-[10px] uppercase tracking-wider ${active ? 'text-white/75' : 'text-muted'}">${ch.wk}</div>
+                    <button type="button" data-strip-date="${d}" data-has-slots="${hasSlots ? 'true' : 'false'}" ${active ? 'data-date-chip-active="true"' : ''} ${hasMyAppt ? 'title="Tienes un turno reservado este día"' : (!hasSlots ? 'title="Sin turnos disponibles este día"' : '')} onclick="setSelectedDate('${d}')" class="relative snap-start shrink-0 min-w-[74px] px-3 py-2.5 rounded-2xl border text-center transition active:scale-[0.97] ${chipStyle}">
+                      ${hasMyAppt ? `<span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${active && hasSlots ? 'bg-white/95' : 'bg-[#D46250]'}" aria-hidden="true"></span>` : ''}
+                      <div class="text-[10px] uppercase tracking-wider ${wkColor}">${ch.wk}</div>
                       <div class="text-base font-semibold tabular leading-tight mt-0.5">${ch.day}</div>
-                      <div class="text-[10px] ${active ? 'text-white/80' : 'text-muted'} mt-0.5">${ch.mon}</div>
+                      <div class="text-[10px] ${monColor} mt-0.5">${ch.mon}</div>
                     </button>`;
     }).join('')}
               </div>
@@ -3947,16 +4252,19 @@ function getStudentHTML() {
           <div id="student-day-slots" class="mt-4 pt-4 border-t border-hairline scroll-mt-24">
             <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 mb-3.5">
               <div class="text-xs font-medium text-[#2E1A47]"><span class="text-[#7D4EB0] mr-1.5 tabular">02</span>Elige un horario <span class="text-muted font-normal">(${viewMeta.short})</span></div>
-              ${state.selectedDate ? `<span class="text-[11px] font-medium text-[#5B2E87] bg-[#FAF6FD] border border-[#E8DDF1] px-2.5 py-0.5 rounded-full tabular">${fmtDate(state.selectedDate, effectiveViewTz, true)} · ${daySlots.length} ${daySlots.length === 1 ? 'turno' : 'turnos'}</span>` : ''}
+              ${state.selectedDate ? `<span class="text-[11px] font-medium text-[#5B2E87] bg-[#FAF6FD] border border-[#E8DDF1] px-2.5 py-0.5 rounded-full tabular">${fmtDate(state.selectedDate, effectiveViewTz, true)} · ${daySlots.length === 0 ? 'Sin turnos' : `${daySlots.length} ${daySlots.length === 1 ? 'turno' : 'turnos'}`}</span>` : ''}
             </div>
 
-            ${daySlots.length === 0 ? '<p class="text-sm text-muted py-8 text-center">No quedan turnos disponibles para este día.</p>' : `
-              ${morning.length > 0 ? `
-                <div class="text-[11px] font-medium text-muted mb-2">Mañana</div>
-                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2 mb-5">${morning.map(s => slotBtn(s, effectiveViewTz)).join('')}</div>` : ''}
-              ${afternoon.length > 0 ? `
-                <div class="text-[11px] font-medium text-muted mb-2">Tarde / Noche</div>
-                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2">${afternoon.map(s => slotBtn(s, effectiveViewTz)).join('')}</div>` : ''}
+            ${daySlots.length === 0 ? (() => {
+      const nextAvail = availableDates.find(d => state.selectedDate && d > state.selectedDate) || availableDates[0] || null;
+      return `
+              <div class="py-8 px-4 rounded-2xl bg-[#FAF7FC] border border-hairline text-center">
+                <p class="text-sm font-medium text-[#2E1A47]">No hay turnos disponibles para este día.</p>
+                <p class="text-xs text-muted mt-1 leading-relaxed">${nextAvail ? 'Puedes elegir otra fecha o ir directamente al próximo día con horarios libres.' : 'Vuelve a consultar más adelante para ver nuevos horarios disponibles.'}</p>
+                ${nextAvail ? `<button type="button" onclick="selectCalendarDate('${nextAvail}')" class="btn-subtle mt-4 min-h-[38px] px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5"><span>Ir al ${fmtDate(nextAvail, effectiveViewTz)}</span>${ICON.arrowRight}</button>` : ''}
+              </div>`;
+    })() : `
+              <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2">${daySlots.map(s => slotBtn(s, effectiveViewTz)).join('')}</div>
             `}
           </div>
         `}
@@ -3967,9 +4275,9 @@ const slotBtn = (s, viewTz = state.viewTz) => {
   const showArgRef = (viewTz || state.viewTz) !== ARG_TZ;
   const dayBadge = formatDayOffsetBadge(s.argVsCliDiff);
   return `
-    <button onclick="selectBookingSlot('${s.start}','${s.end}')" class="slot-pill min-h-[54px] py-2.5 px-2 rounded-xl text-center flex flex-col items-center justify-center">
-      <div class="text-sm font-semibold text-[#2E1A47] tabular">${s.cliTime}${showArgRef ? '' : ' hs'}</div>
-      ${showArgRef ? `<div class="text-[10px] text-muted mt-0.5 tabular leading-tight">${s.argTime} Arg${dayBadge ? ` · ${dayBadge}` : ''}</div>` : ''}
+    <button onclick="selectBookingSlot('${s.start}','${s.end}')" class="slot-pill group min-h-[54px] py-2.5 px-2 rounded-xl text-center flex flex-col items-center justify-center">
+      <div class="text-sm font-semibold text-[#2E1A47] group-hover:text-[#5B2E87] tabular transition-colors">${s.cliTime} <span class="text-[11px] font-normal text-muted">hs</span></div>
+      ${showArgRef ? `<div class="text-[10px] text-muted mt-0.5 tabular leading-tight">${s.argTime} Arg${dayBadge ? ` <span class="text-[#B54D3B] font-medium">· ${dayBadge}</span>` : ''}</div>` : ''}
     </button>`;
 };
 
@@ -3988,12 +4296,15 @@ function renderAdminPatientsCardsHTML(studentsList) {
     const next = futureList[0];
     const nextLabel = next ? `${fmtDate(parts(next.start, ARG_TZ).date, ARG_TZ)} · ${parts(next.start, ARG_TZ).time} Arg` : 'Sin próximo turno';
     return `
-      <div class="surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+      <div class="surface card-interactive rounded-2xl p-5 flex flex-col justify-between gap-4">
         <div>
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="font-semibold text-sm text-[#2E1A47] truncate">${escHtml(fullName(p))}</h3>
-              <p class="text-[11px] text-muted truncate mt-0.5">${escHtml(m.short)} · <span class="tabular">${futureList.length} activas</span></p>
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-9 h-9 rounded-full monogram flex items-center justify-center text-xs font-semibold shrink-0">${escHtml(initialsOf(p))}</div>
+              <div class="min-w-0">
+                <h3 class="font-semibold text-sm text-[#2E1A47] truncate">${escHtml(fullName(p))}</h3>
+                <p class="text-[11px] text-muted truncate mt-0.5">${escHtml(m.short)} · <span class="tabular">${futureList.length} ${futureList.length === 1 ? 'activa' : 'activas'}</span></p>
+              </div>
             </div>
             <span class="shrink-0 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${p.processStatus === 'Alta' ? 'tint-clay' : 'tint-plum'}">
               <span class="w-1.5 h-1.5 rounded-full ${p.processStatus === 'Alta' ? 'bg-[#E26D5A]' : 'bg-[#7A49AC]'}"></span>${p.processStatus}
@@ -4001,9 +4312,9 @@ function renderAdminPatientsCardsHTML(studentsList) {
           </div>
           <p class="text-[11px] text-muted mt-3 truncate tabular">DNI ${escHtml(p.dni)} · ${escHtml(p.email)}</p>
           <p class="text-[11px] text-[#5B2E87] mt-1.5 tabular">Próxima: <span class="font-medium">${nextLabel}</span></p>
-          <p class="text-xs text-secondary mt-3 bg-[#FAF7FC] border border-hairline p-3 rounded-xl leading-relaxed">${escHtml(p.notes) || 'Sin notas privadas'}</p>
+          <p class="text-xs text-secondary mt-3 bg-[#FAF7FC] border border-hairline p-3 rounded-xl leading-relaxed line-clamp-2">${escHtml(p.notes) || 'Sin notas privadas'}</p>
         </div>
-        <button onclick="openFicha('${p.id}')" class="btn-ghost bg-white w-full min-h-[38px] py-2 rounded-xl text-xs font-medium">Ver ficha y editar</button>
+        <button onclick="openFicha('${p.id}')" class="btn-ghost bg-white w-full min-h-[38px] py-2 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5"><span>Ver ficha y editar</span>${ICON.chevronRight}</button>
       </div>`;
   }).join('');
 }
@@ -4088,14 +4399,15 @@ function getAdminHTML() {
           <div class="space-y-1.5">
             <div class="flex items-center gap-1.5 sm:gap-2">
               <button onclick="shiftAdminDay(-1)" aria-label="Día anterior" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowLeft}</button>
-              <input type="date" value="${state.adminDay}" onchange="setAdminDay(this.value)" class="field flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium tabular min-w-0" />
+              <input type="date" value="${state.adminDay}" onchange="setAdminDay(this.value)" class="field field-date flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium tabular min-w-0" />
               <button onclick="shiftAdminDay(1)" aria-label="Día siguiente" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowRight}</button>
               <button onclick="goToTodayAdmin()" class="${isToday ? 'btn-primary' : 'btn-ghost bg-white'} min-h-[40px] px-3 rounded-xl text-xs font-medium shrink-0">Hoy</button>
             </div>
-            <div class="flex items-center gap-2 text-xs text-muted pl-0.5">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted pl-0.5">
               <span class="font-medium text-[#2E1A47]">${fmtDate(state.adminDay, ARG_TZ, true)}</span>
               <span>·</span>
               <span class="tabular">${dayBusy.length} ${dayBusy.length === 1 ? 'sesión' : 'sesiones'}</span>
+              ${dayFree.length > 0 ? `<span>·</span><span class="tabular text-[#6D3B9E] font-medium">${dayFree.length} ${dayFree.length === 1 ? 'libre' : 'libres'}</span>` : ''}
             </div>
           </div>
 
@@ -4120,25 +4432,35 @@ function getAdminHTML() {
           </div>` : ''}
 
         <div class="mt-5 space-y-2.5">
-          ${timeline.length === 0 ? '<p class="text-center text-muted py-12 text-sm">No hay atención configurada este día.</p>' : timeline.map(item => {
+          ${timeline.length === 0 ? `
+            <div class="py-12 px-4 text-center">
+              <div class="w-10 h-10 rounded-full monogram flex items-center justify-center mx-auto mb-3">${ICON.calendar}</div>
+              <p class="serif text-lg text-[#2E1A47]">${isDayBlocked ? 'Día bloqueado (feriado / libre)' : `${DAYS_NAME[dayDow]} sin atención configurada`}</p>
+              <p class="text-xs text-muted mt-1 max-w-xs mx-auto leading-relaxed">${isDayBlocked ? 'Este día figura bloqueado para reservas.' : 'No hay franjas horarias habilitadas para este día de la semana.'}</p>
+              <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button type="button" onclick="shiftAdminDay(1)" class="btn-ghost bg-white min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5"><span>Ver día siguiente</span>${ICON.arrowRight}</button>
+                <button type="button" onclick="setAdminTab('settings')" class="btn-subtle min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-medium">Ajustar horarios</button>
+              </div>
+            </div>` : timeline.map(item => {
       if (item.type === 'c') {
         const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
         const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
         return `
-                <div class="p-4 rounded-2xl bg-[#F4F4F6] border border-[#E4E4E7] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-[#8E8E98]">
+                <div class="p-4 rounded-2xl bg-[#F6F4F8] border border-[#E7E2EC] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-[#847494]">
                   <div class="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
                     <div class="text-center min-w-[54px] sm:min-w-[66px] shrink-0 pt-0.5 sm:pt-0">
-                      <div class="text-base font-semibold tabular">${pA.time}</div>
+                      <div class="text-base font-semibold tabular line-through decoration-[#B6A9C2]">${pA.time}</div>
                       <div class="text-[10px] uppercase tracking-wider">Arg</div>
                     </div>
-                    <div class="self-stretch w-px bg-[#DFDFE3] shrink-0"></div>
+                    <div class="self-stretch w-px bg-[#E2DCE8] shrink-0"></div>
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <button onclick="openFicha('${p.id}')" class="font-medium text-sm text-left hover:underline">${escHtml(fullName(p))}</button>
-                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#ECECEF] border border-[#DFDFE3] text-[#8E8E98]">${a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta'}</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#EFEBF2] border border-[#DFD8E6] text-[#7A6B88] font-medium">Cancelado</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-[#EFEBF2] border border-[#DFD8E6] text-[#847494]">${a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta'}</span>
                       </div>
                       <div class="text-xs mt-1 leading-relaxed tabular">
-                        ${pC.time} hs en ${m.short}${diffD ? ` (${fmtDate(pC.date, a.tz)})` : ''}${a.note ? ` · ${escHtml(a.note)}` : ''}
+                        ${a.tz === ARG_TZ ? `Argentina${a.note ? ` · ${escHtml(a.note)}` : ''}` : `${pC.time} hs en ${m.short}${diffD ? ` (${fmtDate(pC.date, a.tz)})` : ''}${a.note ? ` · ${escHtml(a.note)}` : ''}`}
                       </div>
                     </div>
                   </div>
@@ -4147,11 +4469,12 @@ function getAdminHTML() {
       if (item.type === 'b') {
         const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
         const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
+        const cliDiffBadge = diffD ? formatDayOffsetBadge(calendarDayDiff(pA.date, pC.date)) : '';
         const isPast = new Date(a.end).getTime() <= Date.now();
         const ruleCheck = !isPast ? evaluateAppointmentAgainstRules(a, state.rules) : null;
         const outOfSchedule = Boolean(ruleCheck && !ruleCheck.compliant);
         const cardStyle = isPast
-          ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]'
+          ? 'bg-[#F6F4F8] border border-[#E7E2EC] text-[#847494]'
           : outOfSchedule
             ? 'bg-[#FFF9F7] border border-[#F3CBBF] border-l-[3px] border-l-[#D46250]'
             : 'bg-[#FFFDFC] border border-[#EFE2EC] border-l-[2.5px] border-l-[#E26D5A]/75 hover:border-[#DFCCE9] hover:border-l-[#E26D5A]';
@@ -4159,19 +4482,25 @@ function getAdminHTML() {
                 <div class="p-4 rounded-2xl ${cardStyle} flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 transition">
                   <div class="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
                     <div class="text-center min-w-[54px] sm:min-w-[66px] shrink-0 pt-0.5 sm:pt-0">
-                      <div class="text-base font-semibold ${isPast ? 'text-[#8E8E98]' : 'text-[#2E1A47]'} tabular">${pA.time}</div>
-                      <div class="text-[10px] ${isPast ? 'text-[#8E8E98]' : 'text-muted'} uppercase tracking-wider">Arg</div>
+                      <div class="text-base font-semibold ${isPast ? 'text-[#847494]' : 'text-[#2E1A47]'} tabular">${pA.time}</div>
+                      <div class="text-[10px] ${isPast ? 'text-[#9D90AA]' : 'text-muted'} uppercase tracking-wider">Arg</div>
                     </div>
-                    <div class="self-stretch w-px ${isPast ? 'bg-[#DFDFE3]' : 'bg-[#EFE4EE]'} shrink-0"></div>
+                    <div class="self-stretch w-px ${isPast ? 'bg-[#E2DCE8]' : 'bg-[#EFE4EE]'} shrink-0"></div>
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                        <button onclick="openFicha('${p.id}')" class="font-semibold text-sm text-left ${isPast ? 'text-[#8E8E98] hover:underline' : 'text-[#2E1A47] hover:text-[#6D3B9E] hover:underline'}">${escHtml(fullName(p))}</button>
-                        <span class="text-[10px] px-2 py-0.5 rounded-full ${isPast ? 'bg-[#ECECEF] border border-[#DFDFE3] text-[#8E8E98]' : 'bg-white border border-hairline text-muted'}">${a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta'}</span>
+                        <button onclick="openFicha('${p.id}')" class="group/name inline-flex items-center gap-1 font-semibold text-sm text-left ${isPast ? 'text-[#847494] hover:underline' : 'text-[#2E1A47] hover:text-[#6D3B9E] hover:underline'}">
+                          <span>${escHtml(fullName(p))}</span>
+                          <span class="opacity-45 group-hover/name:opacity-100 transition">${ICON.chevronRight}</span>
+                        </button>
+                        ${isPast ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-[#EFEBF2] border border-[#DFD8E6] text-[#7A6B88] font-medium">Finalizada</span>' : ''}
+                        <span class="text-[10px] px-2 py-0.5 rounded-full ${isPast ? 'bg-[#EFEBF2] border border-[#DFD8E6] text-[#847494]' : 'bg-white border border-hairline text-muted'}">${a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta'}</span>
                         ${outOfSchedule ? `<span title="Este turno quedó fuera de tus reglas actuales de disponibilidad" class="text-[10px] px-2 py-0.5 rounded-full tint-clay border font-medium">${escHtml(ruleCheck.label)}</span>` : ''}
-                        ${a.isLastSession ? `<span class="text-[10px] px-2 py-0.5 rounded-full ${isPast ? 'bg-[#ECECEF] border border-[#DFDFE3] text-[#8E8E98]' : 'tint-plum border'}">Última sesión</span>` : ''}
+                        ${a.isLastSession ? `<span class="text-[10px] px-2 py-0.5 rounded-full ${isPast ? 'bg-[#EFEBF2] border border-[#DFD8E6] text-[#847494]' : 'tint-plum border'}">Última sesión</span>` : ''}
                       </div>
-                      <div class="text-xs ${isPast ? 'text-[#8E8E98]' : 'text-muted'} mt-1 leading-relaxed tabular">
-                        <span class="${isPast ? 'text-[#8E8E98]' : 'text-[#2E1A47]'} font-medium">${pC.time} hs</span> en ${m.short}${diffD ? ` (${fmtDate(pC.date, a.tz)})` : ''}${a.note ? ` · ${escHtml(a.note)}` : ''}
+                      <div class="text-xs ${isPast ? 'text-[#847494]' : 'text-muted'} mt-1 leading-relaxed tabular">
+                        ${a.tz === ARG_TZ
+            ? `Argentina${a.note ? ` · ${escHtml(a.note)}` : ''}`
+            : `<span class="${isPast ? 'text-[#847494]' : 'text-[#2E1A47]'} font-medium">${pC.time} hs</span> en ${m.short}${diffD ? ` (${fmtDate(pC.date, a.tz)}${cliDiffBadge ? ` · ${cliDiffBadge}` : ''})` : ''}${a.note ? ` · ${escHtml(a.note)}` : ''}`}
                       </div>
                     </div>
                   </div>
@@ -4202,19 +4531,26 @@ function getAdminHTML() {
       query: state.patientSearch,
       countries: getActiveCountries()
     });
+    const hasSearch = Boolean(String(state.patientSearch || '').trim());
     body = state.students.length === 0
       ? `<div class="surface rounded-2xl p-10 text-center">
+          <div class="w-11 h-11 rounded-full monogram flex items-center justify-center mx-auto mb-3">${ICON.navUsers}</div>
           <p class="serif text-lg text-[#2E1A47]">Todavía no hay consultantes registrados</p>
-          <p class="text-xs text-muted mt-1">Cuando los consultantes creen su usuario en la página principal, aparecerán aquí automáticamente.</p>
+          <p class="text-xs text-muted mt-1 max-w-sm mx-auto leading-relaxed">Cuando los consultantes creen su usuario en la página principal o los registres desde aquí, aparecerán automáticamente.</p>
+          <button type="button" onclick="openAdminCreateStudent()" class="btn-primary mt-5 min-h-[40px] px-5 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5">${ICON.plus}<span>Crear usuario</span></button>
         </div>`
       : `
       <div class="space-y-4">
         <div class="surface rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="relative flex-1 min-w-0">
             <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">${ICON.search}</span>
-            <input id="admin-patients-search" type="search" value="${escHtml(state.patientSearch)}" oninput="setPatientSearch(this.value)" placeholder="Buscar por nombre, DNI, correo o país..." class="field w-full min-h-[40px] pl-9 pr-3.5 py-2 rounded-xl text-xs sm:text-sm" />
+            <input id="admin-patients-search" type="search" value="${escHtml(state.patientSearch)}" oninput="setPatientSearch(this.value)" placeholder="Buscar por nombre, DNI, correo o país..." class="field w-full min-h-[40px] pl-9 pr-9 py-2 rounded-xl text-xs sm:text-sm" />
+            <button id="admin-patients-clear" type="button" onclick="clearPatientSearch()" aria-label="Limpiar búsqueda" class="${hasSearch ? 'flex' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
           </div>
-          <span id="admin-patients-count" class="text-[11px] text-muted tabular shrink-0 self-end sm:self-center">${filteredStudents.length} de ${state.students.length}</span>
+          <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+            <span id="admin-patients-count" class="text-[11px] text-muted tabular">${filteredStudents.length} de ${state.students.length}</span>
+            <button type="button" onclick="openAdminCreateStudent()" class="btn-primary min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 shrink-0">${ICON.plus}<span>Crear usuario</span></button>
+          </div>
         </div>
         <div id="admin-patients-grid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           ${renderAdminPatientsCardsHTML(filteredStudents)}
@@ -4229,7 +4565,7 @@ function getAdminHTML() {
         <div class="mb-5 p-4 sm:p-5 rounded-2xl tint-plum border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="text-xs leading-relaxed">
             <div class="font-semibold text-[#2E1A47]">Configuración inicial sin datos guardados</div>
-            <p class="text-secondary mt-0.5">Completa las reglas, el número de WhatsApp y tus horarios (y opcionalmente los países habilitados). Luego pulsa <strong>Guardar configuración</strong> para confirmar el guardado.</p>
+            <p class="text-secondary mt-0.5">Completa las reglas y tus horarios (y opcionalmente los países habilitados). Luego pulsa <strong>Guardar configuración</strong> para confirmar el guardado.</p>
           </div>
           <button type="button" onclick="saveInitialRulesConfig()" ${state.busy ? 'disabled' : ''} class="btn-primary min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-medium shrink-0 disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar configuración'}</button>
         </div>` : ''}
@@ -4262,26 +4598,18 @@ function getAdminHTML() {
             </div>
           </div>
 
-          <div class="surface rounded-2xl p-5 space-y-2.5 border-[#F3D2C7]">
-            <label class="font-semibold text-sm text-[#2E1A47] block">WhatsApp para recordatorios</label>
-            <p class="text-[11px] text-muted leading-relaxed">Número internacional sin + ni espacios (ej. 54911...).</p>
-            <div class="flex flex-col min-[380px]:flex-row gap-2 pt-1">
-              <input id="wa-num-input" type="tel" inputmode="numeric" value="${escHtml(r.whatsappNumber || '')}" placeholder="Ej. 5491155554444" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
-              <button type="button" onclick="saveWhatsAppNumber(document.getElementById('wa-num-input').value)" class="btn-salmon min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">${isInitialSetup ? 'Aplicar' : 'Guardar'}</button>
-            </div>
-          </div>
-
           <div class="surface rounded-2xl p-5">
-            <label class="font-semibold text-sm text-[#2E1A47] block">Bloquear día libre o feriado</label>
+            <label for="b-d" class="font-semibold text-sm text-[#2E1A47] block">Bloquear día libre o feriado</label>
             <div class="flex flex-col min-[380px]:flex-row gap-2 mt-3">
-              <input id="b-d" type="date" min="${todayArg}" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
+              <input id="b-d" type="date" min="${todayArg}" class="field field-date flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
               <button onclick="blockDate()" class="btn-subtle min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">Bloquear</button>
             </div>
             ${r.blocked.length ? `
               <div class="flex flex-wrap gap-1.5 mt-3">
-                ${r.blocked.map(d => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg tint-clay border tabular">${d} <button onclick="unblockDate('${d}')" class="text-[#B54D3B] hover:text-[#2E1A47] font-semibold">×</button></span>`).join('')}
+                ${r.blocked.map(d => `<span title="${d}" class="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg tint-clay border tabular">${fmtDate(d, ARG_TZ)} <button onclick="unblockDate('${d}')" aria-label="Quitar bloqueo ${d}" class="w-5 h-5 rounded-full inline-flex items-center justify-center text-[#B54D3B] hover:text-[#2E1A47] hover:bg-white/60 font-semibold transition">×</button></span>`).join('')}
               </div>` : ''}
           </div>
+          ${!isInitialSetup ? '<p class="text-[11px] text-muted px-1 leading-relaxed">Los cambios en reglas, feriados y horarios se guardan automáticamente al confirmar cada ajuste.</p>' : ''}
         </div>
 
         <div class="lg:col-span-2 space-y-5 sm:space-y-6">
@@ -4307,11 +4635,14 @@ function getAdminHTML() {
                           <input type="time" value="${b.end}" onchange="updateWeeklyBlockTime(${d},${i},'end',this.value)" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
                           <button onclick="removeWeeklyBlock(${d},${i})" aria-label="Quitar bloque" class="min-h-[38px] text-muted hover:text-[#B84747] px-2 rounded-lg hover:bg-[#FFF5F4] transition">Quitar</button>
                         </div>`).join('') + `
-                        <div class="grid grid-cols-[1fr_auto_1fr_auto] sm:flex items-center gap-2 text-xs pt-1">
-                          <input id="new-block-start-${d}" type="time" aria-label="Hora de inicio para ${DAYS_NAME[d]}" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
-                          <span class="text-muted text-center">a</span>
-                          <input id="new-block-end-${d}" type="time" aria-label="Hora de fin para ${DAYS_NAME[d]}" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
-                          <button type="button" onclick="addWeeklyBlock(${d})" class="btn-subtle inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium shrink-0">${ICON.plus}<span>Agregar</span></button>
+                        <div class="p-2 rounded-xl bg-[#FAF7FC]/85 border border-dashed border-[#E3D5EE]">
+                          <div class="text-[10px] font-medium uppercase tracking-wider text-muted mb-1.5">Nueva franja</div>
+                          <div class="grid grid-cols-[1fr_auto_1fr_auto] sm:flex items-center gap-2 text-xs">
+                            <input id="new-block-start-${d}" type="time" aria-label="Hora de inicio para ${DAYS_NAME[d]}" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
+                            <span class="text-muted text-center">a</span>
+                            <input id="new-block-end-${d}" type="time" aria-label="Hora de fin para ${DAYS_NAME[d]}" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
+                            <button type="button" onclick="addWeeklyBlock(${d})" class="btn-subtle inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium shrink-0">${ICON.plus}<span>Agregar</span></button>
+                          </div>
                         </div>`
           : '<span class="text-xs text-muted block sm:pt-2">Sin atención</span>'}
                     </div>
@@ -4359,33 +4690,50 @@ function getAdminHTML() {
   }
 
   const summary = computeAdminSummary({ students: state.students, appts: state.appts });
+  const todayArgDate = parts(new Date(), ARG_TZ).date;
+  const nextApptDate = summary.nextAppt ? parts(summary.nextAppt.start, ARG_TZ).date : null;
   const nextApptLabel = summary.nextAppt
-    ? `${fmtDate(parts(summary.nextAppt.start, ARG_TZ).date, ARG_TZ)} · ${parts(summary.nextAppt.start, ARG_TZ).time}`
+    ? `${fmtDate(nextApptDate, ARG_TZ)} · ${parts(summary.nextAppt.start, ARG_TZ).time}`
     : 'Sin pendientes';
   const nextStudentLabel = summary.nextStudent ? fullName(summary.nextStudent) : 'Agenda libre';
+
+  const adminSectionTitle = state.adminTab === 'patients'
+    ? 'Consultantes'
+    : state.adminTab === 'settings'
+      ? 'Mis horarios'
+      : 'Agenda del día';
 
   return `
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
       <div>
-        <h1 class="serif text-2xl sm:text-3xl leading-tight text-[#2E1A47]">Consultorio</h1>
+        <h1 class="serif text-2xl sm:text-3xl leading-tight text-[#2E1A47]">${adminSectionTitle}</h1>
         <p class="text-xs text-muted mt-1">Hora base Argentina con referencia automática del país de cada consultante.</p>
       </div>
       <nav aria-label="Secciones" class="hidden sm:flex gap-1 p-1 rounded-2xl bg-[#F5EFF9] border border-[#E7DAF0] w-auto shrink-0">${nav('agenda', 'Agenda', 'Agenda del día')}${nav('patients', 'Consultantes', 'Consultantes')}${nav('settings', 'Horarios', 'Mis horarios')}</nav>
     </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
-      <div class="surface-flat rounded-2xl px-4 py-3">
+      <button type="button" onclick="jumpToAdminDate('${todayArgDate}')" class="surface-flat card-interactive rounded-2xl px-4 py-3 text-left">
         <div class="text-[11px] text-muted">Sesiones hoy</div>
         <div id="admin-summary-today" class="text-xl font-semibold text-[#2E1A47] tabular mt-0.5">${summary.todayCount}</div>
-      </div>
+      </button>
       <div class="surface-flat rounded-2xl px-4 py-3">
         <div class="text-[11px] text-muted">Esta semana</div>
         <div id="admin-summary-week" class="text-xl font-semibold text-[#2E1A47] tabular mt-0.5">${summary.weekCount}</div>
       </div>
-      <div class="surface-flat rounded-2xl px-4 py-3 min-w-0 col-span-2 sm:col-span-1">
-        <div class="text-[11px] text-muted">Próxima sesión</div>
-        <div id="admin-summary-next" class="text-xs font-semibold text-[#5B2E87] tabular truncate mt-1">${nextApptLabel}</div>
-        <div id="admin-summary-next-student" class="text-[11px] text-muted truncate">${escHtml(nextStudentLabel)}</div>
-      </div>
+      ${nextApptDate ? `
+        <button type="button" onclick="jumpToAdminDate('${nextApptDate}')" class="surface-flat card-interactive rounded-2xl px-4 py-3 min-w-0 col-span-2 sm:col-span-1 text-left group">
+          <div class="flex items-center justify-between gap-1 text-[11px] text-muted">
+            <span>Próxima sesión</span>
+            <span class="opacity-50 group-hover:opacity-100 text-[#5B2E87] transition">${ICON.chevronRight}</span>
+          </div>
+          <div id="admin-summary-next" class="text-xs font-semibold text-[#5B2E87] tabular truncate mt-1">${nextApptLabel}</div>
+          <div id="admin-summary-next-student" class="text-[11px] text-muted truncate">${escHtml(nextStudentLabel)}</div>
+        </button>` : `
+        <div class="surface-flat rounded-2xl px-4 py-3 min-w-0 col-span-2 sm:col-span-1">
+          <div class="text-[11px] text-muted">Próxima sesión</div>
+          <div id="admin-summary-next" class="text-xs font-semibold text-[#5B2E87] tabular truncate mt-1">${nextApptLabel}</div>
+          <div id="admin-summary-next-student" class="text-[11px] text-muted truncate">${escHtml(nextStudentLabel)}</div>
+        </div>`}
     </div>${body}`;
 }
 
@@ -4398,6 +4746,7 @@ Object.assign(window, {
   handleAdminLogin,
   handleDevQuickAdminLogin,
   toggleAdminLogin,
+  toggleAdminPassVisibility,
   toggleAdminRecovery,
   openAdminRecovery,
   setAdminRecoveryEmail,
@@ -4432,6 +4781,8 @@ Object.assign(window, {
   addWeeklyBlock,
   addAdminCountry,
   removeAdminCountry,
+  openAdminCreateStudent,
+  handleAdminCreateStudent,
   openFicha,
   saveAdminNotes,
   saveAdminStudentData,
@@ -4452,10 +4803,12 @@ Object.assign(window, {
   clearBookingSlot,
   clearReceipt,
   setAdminDay,
+  jumpToAdminDate,
   shiftAdminDay,
   goToTodayAdmin,
   setCompareTz,
   setPatientSearch,
+  clearPatientSearch,
   copyAdminDaySummary,
   goToAuth,
   reconcileUncertainBooking,

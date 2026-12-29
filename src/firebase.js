@@ -441,6 +441,111 @@ export async function saveClinicRules(rules, { timeoutMs = DEFAULT_WRITE_TIMEOUT
   return normalizeClinicRulesDoc({ exists: () => true, data: () => sanitized });
 }
 
+let _secondaryAuth = null;
+function getSecondaryAuth() {
+  if (_secondaryAuth) return _secondaryAuth;
+  const secondaryApp = initializeApp(firebaseConfig, 'admin-student-creator');
+  _secondaryAuth = getAuth(secondaryApp);
+  _secondaryAuth.languageCode = 'es';
+  if (isLocalEmulator) {
+    try {
+      connectAuthEmulator(_secondaryAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    } catch {
+      // Ya conectado en esta sesión
+    }
+  }
+  return _secondaryAuth;
+}
+
+// Registro atómico de alumno creado por administración (usa Auth secundario para no cerrar sesión del admin)
+export async function createStudentAccountByAdmin({
+  email,
+  dni,
+  firstName,
+  lastName,
+  birthDate,
+  residenceTz
+}) {
+  assertOnline();
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanDni = cleanDniDigits(dni);
+  const secondaryAuth = getSecondaryAuth();
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      dniToAuthEmail(cleanDni),
+      dniToInternalKey(cleanDni)
+    );
+  } catch (err) {
+    if (err?.code === 'auth/email-already-in-use') {
+      const dupErr = new Error('DNI_EXISTS');
+      dupErr.code = 'DNI_EXISTS';
+      throw dupErr;
+    }
+    throw err;
+  }
+  const uid = cred.user.uid;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const dniRef = doc(db, 'dniIndex', cleanDni);
+      const dniSnap = await tx.get(dniRef);
+      if (dniSnap.exists()) {
+        const dupErr = new Error('DNI_EXISTS');
+        dupErr.code = 'DNI_EXISTS';
+        throw dupErr;
+      }
+
+      const studentRef = doc(db, 'students', uid);
+      tx.set(dniRef, { uid });
+      tx.set(studentRef, {
+        uid,
+        dni: cleanDni,
+        firstName,
+        lastName,
+        email: cleanEmail,
+        birthDate,
+        residenceTz,
+        processStatus: 'Activo',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    });
+
+    try {
+      await signOut(secondaryAuth);
+    } catch {
+      // Ignorar error de cierre de sesión secundario
+    }
+
+    return {
+      id: uid,
+      uid,
+      dni: cleanDni,
+      firstName,
+      lastName,
+      email: cleanEmail,
+      birthDate,
+      residenceTz,
+      processStatus: 'Activo',
+      notes: ''
+    };
+  } catch (err) {
+    try {
+      await deleteUser(cred.user);
+    } catch {
+      // Ignorar si no pudo eliminarse
+    }
+    try {
+      await signOut(secondaryAuth);
+    } catch {
+      // Ignorar
+    }
+    throw err;
+  }
+}
+
 // Registro atómico de alumno sin contraseña: Auth (por DNI) + dniIndex/{dni} + students/{uid}
 export async function registerStudentAccount({
   email,

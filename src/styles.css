@@ -14,6 +14,13 @@
   [role="button"]:not(:disabled) {
     cursor: pointer;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--accent-lila);
+    outline-offset: 2px;
+  }
 }
 
 :root {
@@ -93,6 +100,19 @@ textarea {
   border: 1px solid var(--border-hairline);
 }
 
+.card-interactive {
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 160ms ease, background-color 180ms ease;
+}
+
+.card-interactive:hover {
+  border-color: #D8C3E6;
+  box-shadow: 0 4px 16px -8px rgba(46, 26, 71, 0.12);
+}
+
+.card-interactive:active {
+  transform: scale(0.99);
+}
+
 .border-hairline {
   border-color: var(--border-hairline);
 }
@@ -113,12 +133,12 @@ textarea {
   transition: background 180ms ease, transform 160ms ease, box-shadow 180ms ease, border-color 180ms ease;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, #5A2E86 0%, #6D3B9E 100%);
   box-shadow: 0 8px 20px -10px rgba(109, 59, 158, 0.55);
 }
 
-.btn-primary:active {
+.btn-primary:active:not(:disabled) {
   transform: scale(0.985);
 }
 
@@ -129,12 +149,12 @@ textarea {
   transition: background 180ms ease, transform 160ms ease, box-shadow 180ms ease;
 }
 
-.btn-salmon:hover {
+.btn-salmon:hover:not(:disabled) {
   background: linear-gradient(135deg, #CA5A47 0%, #DC6A57 100%);
   box-shadow: 0 8px 20px -10px rgba(226, 109, 90, 0.5);
 }
 
-.btn-salmon:active {
+.btn-salmon:active:not(:disabled) {
   transform: scale(0.985);
 }
 
@@ -145,7 +165,7 @@ textarea {
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
-.btn-ghost:hover {
+.btn-ghost:hover:not(:disabled) {
   background: #FAF6FD;
   border-color: #C3A6DF;
   color: #542B7D;
@@ -158,12 +178,12 @@ textarea {
   transition: background-color 160ms ease, border-color 160ms ease, transform 150ms ease;
 }
 
-.btn-subtle:hover {
+.btn-subtle:hover:not(:disabled) {
   background: #EFE4F9;
   border-color: #B997DC;
 }
 
-.btn-subtle:active {
+.btn-subtle:active:not(:disabled) {
   transform: scale(0.985);
 }
 
@@ -174,12 +194,12 @@ textarea {
   transition: background-color 160ms ease, border-color 160ms ease, transform 150ms ease;
 }
 
-.btn-salmon-subtle:hover {
+.btn-salmon-subtle:hover:not(:disabled) {
   background: #FFEBE4;
   border-color: #E7A796;
 }
 
-.btn-salmon-subtle:active {
+.btn-salmon-subtle:active:not(:disabled) {
   transform: scale(0.985);
 }
 
@@ -199,6 +219,12 @@ textarea {
   background: var(--bg-subtle);
   border-color: var(--border-hairline);
   color: var(--text-secondary);
+}
+
+.tint-sage {
+  background: #F1F8F4;
+  border-color: #CCE5D6;
+  color: #2E6149;
 }
 
 /* Campos de formulario refinados */
@@ -354,10 +380,46 @@ input[type="date"].field-date::-webkit-calendar-picker-indicator {
   }
 }
 
+@keyframes backdropIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes modalIn {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(18px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (min-width: 640px) {
+  @keyframes modalIn {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.985);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
   }
 
   to {
@@ -382,12 +444,63 @@ input[type="date"].field-date::-webkit-calendar-picker-indicator {
   animation: fadeUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-backdrop {
+  animation: backdropIn 180ms ease-out both;
+}
+
 .animate-modal {
-  animation: modalIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: modalIn 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast {
+  animation: toastIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-drawer-right {
   animation: drawerRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #DECBE9 transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: #DECBE9;
+  border-radius: 9999px;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: #C3A6DF;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-in,
+  .animate-backdrop,
+  .animate-modal,
+  .animate-toast,
+  .animate-drawer-right {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media (min-width: 1024px) {
