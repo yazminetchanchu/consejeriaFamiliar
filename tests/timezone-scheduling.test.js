@@ -9,7 +9,11 @@ import {
   formatDayOffsetBadge,
   meta,
   fmtDate,
-  fmtDayChip
+  fmtDayChip,
+  getFreeSlotsFor,
+  buildWhatsAppReminderTextFor,
+  buildIcsContent,
+  buildDailyAgendaSummaryText
 } from '../src/domain.js';
 
 test('Objetivo 1: Conversión exacta Argentina -> España en invierno y verano europeo (DST)', () => {
@@ -77,4 +81,55 @@ test('Objetivo 1: addDays respeta cambios de mes, año y metadatos de país', ()
   assert.equal(chip.day, '15');
   assert.ok(chip.wk.length > 0 && chip.mon.length > 0);
   assert.match(fmtDate('2026-07-15', ARG_TZ, true), /15/);
+});
+
+test('Objetivo 1: Turnos con cruce de medianoche (Argentina/España/Costa Rica) incluyen fecha de referencia en WhatsApp, ICS y resumen diario', () => {
+  // Jueves 14/01/2027 20:00 Arg (UTC-3) = Viernes 15/01/2027 00:00 España (UTC+1) = Jueves 14/01/2027 17:00 Costa Rica (UTC-6)
+  const start = toUtc('2027-01-14', '20:00', ARG_TZ).toISOString();
+  const end = toUtc('2027-01-14', '22:00', ARG_TZ).toISOString();
+  const studentEs = { id: 'u_es', firstName: 'Manuel', lastName: 'Salvatore', residenceTz: 'Europe/Madrid' };
+  const apptEs = { id: 't_mid', studentId: 'u_es', start, end, tz: 'Europe/Madrid', status: 'Confirmado', modality: 'suelta', note: '' };
+
+  // Disponibilidad compartida: ocupado en UTC bloquea por igual en Argentina, España y Costa Rica
+  const rules = {
+    duration: 120,
+    buffer: 0,
+    minHours: 8,
+    maxDays: 30,
+    blocked: [],
+    weekly: {
+      0: { on: false, blocks: [] },
+      1: { on: false, blocks: [] },
+      2: { on: false, blocks: [] },
+      3: { on: false, blocks: [] },
+      4: { on: true, blocks: [{ start: '18:00', end: '22:00' }] },
+      5: { on: false, blocks: [] },
+      6: { on: false, blocks: [] }
+    }
+  };
+  const now = toUtc('2027-01-10', '10:00', ARG_TZ);
+  const busySlots = [{ id: 't_mid', start, end, status: 'Confirmado', ownerUid: 'u_arg' }];
+  for (const tz of [ARG_TZ, 'Europe/Madrid', 'America/Costa_Rica']) {
+    const slots = getFreeSlotsFor({ rules, busySlots, targetTz: tz, now });
+    assert.equal(slots.some((s) => s.start === start), false, `El slot ocupado no debe aparecer para ${tz}`);
+  }
+
+  // WhatsApp debe aclarar el día en Argentina cuando el turno cruza medianoche
+  const waText = buildWhatsAppReminderTextFor({ appt: apptEs, student: studentEs });
+  assert.match(waText, /viernes 15 de enero/i);
+  assert.match(waText, /00:00 hs/);
+  assert.match(waText, /jueves 14 de enero a las 20:00 hs Argentina/i);
+
+  // ICS debe aclarar la fecha en Argentina
+  const ics = buildIcsContent({ appt: apptEs, student: studentEs, now });
+  assert.match(ics, /Horario local \(España\): 00:00 hs/);
+  assert.match(ics, /Referencia Argentina: 20:00 hs \(.*14.*\)/);
+
+  // Resumen diario del admin debe aclarar que en España ya es el día siguiente
+  const summary = buildDailyAgendaSummaryText({
+    dateStr: '2027-01-14',
+    appts: [apptEs],
+    students: [studentEs]
+  });
+  assert.match(summary, /20:00 hs · Manuel Salvatore \(Suelta · 00:00 hs España \(.*15.*\)\)/);
 });

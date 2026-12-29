@@ -30,7 +30,7 @@ async function mountClient(engine, env = {}) {
 test('Flujo E2E Multi-rol 1: Ciclo completo Alumno <-> Admin sincronizado en tiempo real (registro, reserva, reprogramación, notas privadas y cierre)', async () => {
   const engine = createMockFirebaseEngine({
     initialUsers: [
-      { uid: 'adm_1', email: 'flavia@licflavia.online', password: 'AdminPassword1!' }
+      { uid: 'adm_1', email: 'admin@consejeriafamiliar.online', password: 'AdminPassword1!' }
     ],
     initialData: {
       config: { rules: makeTestRules() },
@@ -46,9 +46,9 @@ test('Flujo E2E Multi-rol 1: Ciclo completo Alumno <-> Admin sincronizado en tie
     await studentClient.h.flushMicrotasks(8);
 
     // 1) Admin inicia sesión y queda escuchando el consultorio en vivo
-    adminClient.h.registerEl('adm-email', 'INPUT', adminClient.h.appEl).value = 'flavia@licflavia.online';
+    adminClient.h.registerEl('adm-email', 'INPUT', adminClient.h.appEl).value = 'admin@consejeriafamiliar.online';
     adminClient.h.registerEl('adm-pass', 'INPUT', adminClient.h.appEl).value = 'AdminPassword1!';
-    await adminClient.h.app.handleAdminLogin({ preventDefault() {} });
+    await adminClient.h.app.handleAdminLogin({ preventDefault() { } });
     await adminClient.h.flushMicrotasks(8);
 
     assert.equal(adminClient.h.app.state.session?.role, 'admin');
@@ -62,7 +62,7 @@ test('Flujo E2E Multi-rol 1: Ciclo completo Alumno <-> Admin sincronizado en tie
     studentClient.h.registerEl('reg-birth', 'INPUT', studentClient.h.appEl).value = '1996-07-07';
     studentClient.h.registerEl('reg-tz', 'SELECT', studentClient.h.appEl).value = 'Europe/Madrid';
 
-    await studentClient.h.app.handleRegister({ preventDefault() {} });
+    await studentClient.h.app.handleRegister({ preventDefault() { } });
     await adminClient.h.flushMicrotasks(8);
     adminClient.h.flushRaf();
 
@@ -79,7 +79,7 @@ test('Flujo E2E Multi-rol 1: Ciclo completo Alumno <-> Admin sincronizado en tie
 
     studentClient.h.app.selectBookingSlot(slot1.start, slot1.end);
     studentClient.h.registerEl('f-note', 'INPUT', studentClient.h.appEl).value = 'Consulta inicial';
-    await studentClient.h.app.confirmStudentBooking({ preventDefault() {} });
+    await studentClient.h.app.confirmStudentBooking({ preventDefault() { } });
     await adminClient.h.flushMicrotasks(8);
     adminClient.h.flushRaf();
 
@@ -111,7 +111,7 @@ test('Flujo E2E Multi-rol 1: Ciclo completo Alumno <-> Admin sincronizado en tie
     adminClient.h.app.openCancelFlow(apptId, 'admin');
     adminClient.h.registerEl('c-last', 'INPUT', adminClient.h.modalBoxEl).checked = true;
     adminClient.h.registerEl('c-note', 'INPUT', adminClient.h.modalBoxEl).value = 'Cierre acordado';
-    await adminClient.h.app.applyCancelFlow({ preventDefault() {} }, apptId, 'admin');
+    await adminClient.h.app.applyCancelFlow({ preventDefault() { } }, apptId, 'admin');
     await studentClient.h.flushMicrotasks(8);
     studentClient.h.flushRaf();
 
@@ -180,7 +180,7 @@ test('Flujo E2E Multi-rol 2: Dos consultantes compiten por el mismo slot y Admin
 
     // Consultante 1 confirma primero -> Consultante 2 recibe snapshot en vivo y se limpia su bookingSlot
     stu1Client.h.registerEl('f-note', 'INPUT', stu1Client.h.appEl).value = 'Turno Ana';
-    await stu1Client.h.app.confirmStudentBooking({ preventDefault() {} });
+    await stu1Client.h.app.confirmStudentBooking({ preventDefault() { } });
     await stu2Client.h.flushMicrotasks(8);
     stu2Client.h.flushRaf();
 
@@ -247,7 +247,7 @@ test('Flujo E2E Multi-rol 3: Acceso rápido Admin DEV, recuperación de contrase
 
     // 1) Recuperación de contraseña desde pantalla de acceso admin
     devClient.h.app.toggleAdminLogin(true);
-    devClient.h.registerEl('adm-email', 'INPUT', devClient.h.appEl).value = 'flavia@licflavia.online';
+    devClient.h.registerEl('adm-email', 'INPUT', devClient.h.appEl).value = 'admin@consejeriafamiliar.online';
     await devClient.h.app.handleForgotPassword();
     assert.equal(engine.metrics.writes.resetPassword, 1);
     assert.ok(devClient.h.toasts.some((t) => /enlace para restablecer/i.test(t.msg)));
@@ -279,5 +279,154 @@ test('Flujo E2E Multi-rol 3: Acceso rápido Admin DEV, recuperación de contrase
     assert.ok(devClient.h.toasts.some((t) => /Agenda actualizada/i.test(t.msg)));
   } finally {
     devClient.cleanup();
+  }
+});
+
+test('Flujo E2E Multi-rol 4: Disponibilidad compartida entre Argentina, España y Costa Rica + aislamiento al cambiar de usuario', async () => {
+  const rules = makeTestRules({
+    duration: 120,
+    buffer: 0,
+    minHours: 8,
+    maxDays: 21,
+    countries: [
+      { name: 'Argentina', tz: ARG_TZ },
+      { name: 'España', tz: 'Europe/Madrid' },
+      { name: 'Costa Rica', tz: 'America/Costa_Rica' }
+    ],
+    weekly: {
+      0: { on: false, blocks: [] },
+      1: { on: false, blocks: [] },
+      2: { on: true, blocks: [{ start: '10:00', end: '14:00' }] },
+      3: { on: false, blocks: [] },
+      4: { on: true, blocks: [{ start: '18:00', end: '22:00' }] }, // 20:00 Arg -> 00:00/01:00 viernes en España
+      5: { on: false, blocks: [] },
+      6: { on: false, blocks: [] }
+    }
+  });
+
+  const engine = createMockFirebaseEngine({
+    initialData: {
+      config: { rules },
+      students: {
+        stu_arg: {
+          uid: 'stu_arg',
+          dni: '30100100',
+          firstName: 'Yazmin',
+          lastName: 'Arg',
+          email: 'yaz@mail.com',
+          birthDate: '1992-05-10',
+          residenceTz: ARG_TZ,
+          processStatus: 'Activo'
+        },
+        stu_es: {
+          uid: 'stu_es',
+          dni: '30200200',
+          firstName: 'Manuel',
+          lastName: 'Es',
+          email: 'man@mail.com',
+          birthDate: '1990-02-15',
+          residenceTz: 'Europe/Madrid',
+          processStatus: 'Activo'
+        },
+        stu_cr: {
+          uid: 'stu_cr',
+          dni: '30300300',
+          firstName: 'Sofía',
+          lastName: 'CR',
+          email: 'sof@mail.com',
+          birthDate: '1993-08-20',
+          residenceTz: 'America/Costa_Rica',
+          processStatus: 'Activo'
+        }
+      }
+    }
+  });
+
+  const cArg = await mountClient(engine);
+  const cEs = await mountClient(engine);
+  const cCr = await mountClient(engine);
+
+  try {
+    await Promise.all([
+      cArg.h.app.hydrateSessionForUser({ uid: 'stu_arg', email: 'dni.30100100@alumnos.licflavia.app' }),
+      cEs.h.app.hydrateSessionForUser({ uid: 'stu_es', email: 'dni.30200200@alumnos.licflavia.app' }),
+      cCr.h.app.hydrateSessionForUser({ uid: 'stu_cr', email: 'dni.30300300@alumnos.licflavia.app' })
+    ]);
+    await Promise.all([cArg.h.flushMicrotasks(8), cEs.h.flushMicrotasks(8), cCr.h.flushMicrotasks(8)]);
+
+    // Los 3 consultantes ven exactamente los mismos turnos en UTC
+    const slotsArg0 = cArg.h.app.getFreeSlots(ARG_TZ);
+    const slotsEs0 = cEs.h.app.getFreeSlots('Europe/Madrid');
+    const slotsCr0 = cCr.h.app.getFreeSlots('America/Costa_Rica');
+    assert.deepEqual(
+      slotsEs0.map((s) => s.start),
+      slotsArg0.map((s) => s.start),
+      'España y Argentina deben tener exactamente los mismos turnos UTC'
+    );
+    assert.deepEqual(
+      slotsCr0.map((s) => s.start),
+      slotsArg0.map((s) => s.start),
+      'Costa Rica y Argentina deben tener exactamente los mismos turnos UTC'
+    );
+
+    // El turno de jueves 20:00 Arg cruza a viernes en España (argVsCliDiff === -1)
+    const lateThuArg = slotsArg0.find((s) => s.argTime === '20:00');
+    assert.ok(lateThuArg, 'Debe existir un turno a las 20:00 Arg');
+    const lateThuInEs = slotsEs0.find((s) => s.start === lateThuArg.start);
+    assert.ok(lateThuInEs);
+    assert.notEqual(lateThuInEs.cliDate, lateThuArg.argDate, '20:00 Arg debe caer en el día siguiente en España');
+    assert.equal(lateThuInEs.argVsCliDiff, -1);
+
+    // Argentina reserva ese turno de 20:00 Arg -> desaparece al instante para España (incluyendo su viernes) y Costa Rica
+    cArg.h.app.selectBookingSlot(lateThuArg.start, lateThuArg.end);
+    cArg.h.registerEl('f-note', 'INPUT', cArg.h.appEl).value = 'Turno Arg';
+    await cArg.h.app.confirmStudentBooking({ preventDefault() { } });
+    await Promise.all([cArg.h.flushMicrotasks(8), cEs.h.flushMicrotasks(8), cCr.h.flushMicrotasks(8)]);
+
+    const slotsEs1 = cEs.h.app.getFreeSlots('Europe/Madrid');
+    const slotsCr1 = cCr.h.app.getFreeSlots('America/Costa_Rica');
+    assert.equal(
+      slotsEs1.some((s) => s.start === lateThuArg.start),
+      false,
+      'El turno reservado por Argentina debe desaparecer para España'
+    );
+    assert.equal(
+      slotsEs1.some((s) => s.cliDate === lateThuInEs.cliDate),
+      false,
+      'Al ocuparse el único turno post-20:00 del jueves, ese viernes desaparece en España'
+    );
+    assert.equal(
+      slotsCr1.some((s) => s.start === lateThuArg.start),
+      false,
+      'El turno reservado por Argentina debe desaparecer para Costa Rica'
+    );
+
+    // Costa Rica reserva otro turno -> desaparece para Argentina y España
+    const crSlot = slotsCr1.find((s) => s.argTime === '10:00');
+    assert.ok(crSlot);
+    cCr.h.app.selectBookingSlot(crSlot.start, crSlot.end);
+    cCr.h.registerEl('f-note', 'INPUT', cCr.h.appEl).value = 'Turno CR';
+    await cCr.h.app.confirmStudentBooking({ preventDefault() { } });
+    await Promise.all([cArg.h.flushMicrotasks(8), cEs.h.flushMicrotasks(8), cCr.h.flushMicrotasks(8)]);
+
+    assert.equal(cArg.h.app.getFreeSlots(ARG_TZ).some((s) => s.start === crSlot.start), false);
+    assert.equal(cEs.h.app.getFreeSlots('Europe/Madrid').some((s) => s.start === crSlot.start), false);
+
+    // Cambio de usuario en la misma pestaña: limpiar estado visual previo (showAllDates, calendarMonth, selectedDate, viewTz)
+    cEs.h.app.toggleShowAllDates();
+    assert.equal(cEs.h.app.state.showAllDates, true);
+    await cEs.h.app.hydrateSessionForUser(null);
+    assert.equal(cEs.h.app.state.showAllDates, false);
+    assert.equal(cEs.h.app.state.calendarMonth, null);
+    assert.equal(cEs.h.app.state.selectedDate, null);
+    assert.equal(cEs.h.app.state.viewTz, '');
+
+    await cEs.h.app.hydrateSessionForUser({ uid: 'stu_arg', email: 'dni.30100100@alumnos.licflavia.app' });
+    await cEs.h.flushMicrotasks(8);
+    assert.equal(cEs.h.app.state.viewTz, ARG_TZ);
+  } finally {
+    cArg.cleanup();
+    cEs.cleanup();
+    cCr.cleanup();
   }
 });

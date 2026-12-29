@@ -31,7 +31,7 @@ async function mountClient(engine, env = {}) {
 test('M4.1: Sincronización en vivo Alumno <-> Admin en 2 ventanas (alta, reserva, reprogramación y cierre)', async () => {
   const engine = createMockFirebaseEngine({
     initialUsers: [
-      { uid: 'adm_1', email: 'flavia@licflavia.online', password: 'AdminPassword1!' }
+      { uid: 'adm_1', email: 'admin@consejeriafamiliar.online', password: 'AdminPassword1!' }
     ],
     initialData: {
       config: { rules: makeTestRules() },
@@ -45,9 +45,9 @@ test('M4.1: Sincronización en vivo Alumno <-> Admin en 2 ventanas (alta, reserv
   try {
     await Promise.all([admin.h.flushMicrotasks(8), student.h.flushMicrotasks(8)]);
 
-    admin.h.registerEl('adm-email', 'INPUT', admin.h.appEl).value = 'flavia@licflavia.online';
+    admin.h.registerEl('adm-email', 'INPUT', admin.h.appEl).value = 'admin@consejeriafamiliar.online';
     admin.h.registerEl('adm-pass', 'INPUT', admin.h.appEl).value = 'AdminPassword1!';
-    await admin.h.app.handleAdminLogin({ preventDefault() {} });
+    await admin.h.app.handleAdminLogin({ preventDefault() { } });
     await admin.h.flushMicrotasks(8);
 
     // Registro + reserva en Ventana B -> aparece en vivo en Ventana A sin recargar
@@ -57,12 +57,12 @@ test('M4.1: Sincronización en vivo Alumno <-> Admin en 2 ventanas (alta, reserv
     student.h.registerEl('reg-email', 'INPUT', student.h.appEl).value = 'mateo@mail.com';
     student.h.registerEl('reg-birth', 'INPUT', student.h.appEl).value = '1994-03-03';
     student.h.registerEl('reg-tz', 'SELECT', student.h.appEl).value = ARG_TZ;
-    await student.h.app.handleRegister({ preventDefault() {} });
+    await student.h.app.handleRegister({ preventDefault() { } });
 
     const [slot1, slot2] = student.h.app.getFreeSlots(ARG_TZ);
     student.h.app.selectBookingSlot(slot1.start, slot1.end);
     student.h.registerEl('f-note', 'INPUT', student.h.appEl).value = 'Primera sesión';
-    await student.h.app.confirmStudentBooking({ preventDefault() {} });
+    await student.h.app.confirmStudentBooking({ preventDefault() { } });
 
     await admin.h.flushMicrotasks(8);
     admin.h.flushRaf();
@@ -82,7 +82,7 @@ test('M4.1: Sincronización en vivo Alumno <-> Admin en 2 ventanas (alta, reserv
     admin.h.app.openCancelFlow(apptId, 'admin');
     admin.h.registerEl('c-last', 'INPUT', admin.h.modalBoxEl).checked = true;
     admin.h.registerEl('c-note', 'INPUT', admin.h.modalBoxEl).value = 'Alta confirmada';
-    await admin.h.app.applyCancelFlow({ preventDefault() {} }, apptId, 'admin');
+    await admin.h.app.applyCancelFlow({ preventDefault() { } }, apptId, 'admin');
     await student.h.flushMicrotasks(8);
     student.h.flushRaf();
 
@@ -138,7 +138,7 @@ test('M4.2: Doble reserva simultánea entre 2 consultantes (notificación en viv
     stu2.h.app.selectBookingSlot(slotA.start, slotA.end);
     stu1.h.registerEl('f-note', 'INPUT', stu1.h.appEl).value = 'Turno A';
 
-    await stu1.h.app.confirmStudentBooking({ preventDefault() {} });
+    await stu1.h.app.confirmStudentBooking({ preventDefault() { } });
     await stu2.h.flushMicrotasks(8);
     stu2.h.flushRaf();
 
@@ -167,8 +167,8 @@ test('M4.2: Doble reserva simultánea entre 2 consultantes (notificación en viv
     stu2.h.openedWindows.length = 0;
     stu2.h.toasts.length = 0;
 
-    const p1 = stu1.h.app.confirmStudentBooking({ preventDefault() {} });
-    const p2 = stu2.h.app.confirmStudentBooking({ preventDefault() {} });
+    const p1 = stu1.h.app.confirmStudentBooking({ preventDefault() { } });
+    const p2 = stu2.h.app.confirmStudentBooking({ preventDefault() { } });
     await p1; // stu1 escribe primero
     gateStu2Read.resolve();
     await p2; // stu2 lee estado fresco y aborta
@@ -221,8 +221,8 @@ test('M4.3: Doble clic rápido evita duplicados y edición en curso en buscador 
     student.h.registerEl('f-note', 'INPUT', student.h.appEl).value = 'Sin duplicar';
     engine.resetMetrics();
 
-    const c1 = student.h.app.confirmStudentBooking({ preventDefault() {} });
-    const c2 = student.h.app.confirmStudentBooking({ preventDefault() {} });
+    const c1 = student.h.app.confirmStudentBooking({ preventDefault() { } });
+    const c2 = student.h.app.confirmStudentBooking({ preventDefault() { } });
     await student.h.flushMicrotasks(6);
     gate.resolve();
     await Promise.all([c1, c2]);
@@ -247,7 +247,7 @@ test('M4.3: Doble clic rápido evita duplicados y edición en curso en buscador 
     student.h.app.clearReceipt();
     student.h.app.selectBookingSlot(slot2.start, slot2.end);
     student.h.registerEl('f-note', 'INPUT', student.h.appEl).value = 'Segundo turno';
-    await student.h.app.confirmStudentBooking({ preventDefault() {} });
+    await student.h.app.confirmStudentBooking({ preventDefault() { } });
 
     await admin.h.flushMicrotasks(8);
     admin.h.flushRaf();
@@ -321,7 +321,7 @@ test('M4.4: Sin conexión / fallo de red no confirma falsamente reglas, perfil n
     student.h.registerEl('prof-email', 'INPUT', student.h.appEl).value = 'laura.nueva@mail.com';
     student.h.registerEl('prof-tz', 'SELECT', student.h.appEl).value = 'Europe/Madrid';
     student.h.toasts.length = 0;
-    await student.h.app.saveStudentProfile({ preventDefault() {} });
+    await student.h.app.saveStudentProfile({ preventDefault() { } });
     assert.equal(student.h.app.state.students[0].email, 'laura@mail.com');
     assert.equal(student.h.app.state.students[0].residenceTz, ARG_TZ);
     assert.ok(student.h.toasts.some((t) => /Sin conexión/i.test(t.msg)));
@@ -332,7 +332,7 @@ test('M4.4: Sin conexión / fallo de red no confirma falsamente reglas, perfil n
     student.h.registerEl('f-note', 'INPUT', student.h.appEl).value = 'Intento offline';
     student.h.toasts.length = 0;
     student.h.openedWindows.length = 0;
-    await student.h.app.confirmStudentBooking({ preventDefault() {} });
+    await student.h.app.confirmStudentBooking({ preventDefault() { } });
 
     assert.equal(student.h.app.state.receipt, null);
     assert.equal(student.h.app.state.appts.length, 0);
@@ -347,10 +347,10 @@ test('M4.4: Sin conexión / fallo de red no confirma falsamente reglas, perfil n
     await admin.h.app.updateRule('duration', '60', 15, 180, 'Duración');
     assert.equal(admin.h.app.state.rules.duration, 60);
 
-    await student.h.app.saveStudentProfile({ preventDefault() {} });
+    await student.h.app.saveStudentProfile({ preventDefault() { } });
     assert.equal(student.h.app.state.students[0].email, 'laura.nueva@mail.com');
 
-    await student.h.app.confirmStudentBooking({ preventDefault() {} });
+    await student.h.app.confirmStudentBooking({ preventDefault() { } });
     assert.ok(student.h.app.state.receipt);
     assert.equal(student.h.app.state.appts.length, 1);
   } finally {
@@ -398,7 +398,7 @@ test('M5 Smoke Test pre-deploy: flujo completo sin jerga técnica en UI (ingreso
     const [slot1, slot2] = student.h.app.getFreeSlots(ARG_TZ);
     student.h.app.selectBookingSlot(slot1.start, slot1.end);
     student.h.registerEl('f-note', 'INPUT', student.h.appEl).value = 'Smoke test';
-    await student.h.app.confirmStudentBooking({ preventDefault() {} });
+    await student.h.app.confirmStudentBooking({ preventDefault() { } });
     await admin.h.flushMicrotasks(8);
     admin.h.flushRaf();
 
@@ -415,7 +415,7 @@ test('M5 Smoke Test pre-deploy: flujo completo sin jerga técnica en UI (ingreso
     admin.h.app.openCancelFlow(apptId, 'admin');
     admin.h.registerEl('c-last', 'INPUT', admin.h.modalBoxEl).checked = false;
     admin.h.registerEl('c-note', 'INPUT', admin.h.modalBoxEl).value = '';
-    await admin.h.app.applyCancelFlow({ preventDefault() {} }, apptId, 'admin');
+    await admin.h.app.applyCancelFlow({ preventDefault() { } }, apptId, 'admin');
     await student.h.flushMicrotasks(8);
     student.h.flushRaf();
 

@@ -246,7 +246,7 @@ test('Guardado confirmado en BD: ninguna escritura muta el estado ni muestra con
     h.registerEl('c-last', 'INPUT', h.modalBoxEl).checked = false;
     h.registerEl('c-note', 'INPUT', h.modalBoxEl).value = '';
     h.toasts.length = 0;
-    const pCancel = h.app.applyCancelFlow({ preventDefault() {} }, 'a1', 'admin');
+    const pCancel = h.app.applyCancelFlow({ preventDefault() { } }, 'a1', 'admin');
     await h.flushMicrotasks();
     assert.equal(h.app.state.appts[0].status, 'Confirmado', 'No debe marcar Cancelado antes de confirmar BD');
     assert.equal(h.app.getActiveModal().type, 'cancelFlow', 'No debe cerrar modal antes de confirmar BD');
@@ -254,7 +254,8 @@ test('Guardado confirmado en BD: ninguna escritura muta el estado ni muestra con
 
     cancelGate.resolve();
     await pCancel;
-    assert.equal(h.app.state.appts[0].status, 'Cancelado');
+    assert.equal(engine.getStoredDoc('appointments', 'a1')?.status, 'Cancelado');
+    assert.equal(h.app.state.busySlots.length, 0);
     assert.equal(h.app.getActiveModal().type, null);
     assert.ok(h.toasts.some((t) => /guardada y confirmada/i.test(t.msg)));
     delete engine.hooks.beforeBatchCommit;
@@ -367,7 +368,7 @@ test('Reingreso con DNI ya creado: recibe confirmación metadata-only del servid
     h.registerEl('reg-email', 'INPUT', h.appEl).value = 'carla@mail.com';
     h.registerEl('reg-birth', 'INPUT', h.appEl).value = '1992-04-10';
     h.registerEl('reg-tz', 'SELECT', h.appEl).value = ARG_TZ;
-    await h.app.handleRegister({ preventDefault() {} });
+    await h.app.handleRegister({ preventDefault() { } });
     assert.equal(h.app.state.session?.role, 'student');
     const createdUid = h.app.state.session.uid;
 
@@ -388,7 +389,7 @@ test('Reingreso con DNI ya creado: recibe confirmación metadata-only del servid
     };
 
     h.registerEl('log-dni', 'INPUT', h.appEl).value = '35222111';
-    const loginPromise = h.app.handleLogin({ preventDefault() {} });
+    const loginPromise = h.app.handleLogin({ preventDefault() { } });
     await h.flushMicrotasks(10);
 
     // Todos los listeners deben usar includeMetadataChanges: true
@@ -421,7 +422,7 @@ test('Reingreso con DNI ya creado: recibe confirmación metadata-only del servid
     h.app.state.session = null;
     engine.clearAuthListeners();
     h.registerEl('log-dni', 'INPUT', h.appEl).value = '35222111';
-    await h.app.handleLogin({ preventDefault() {} });
+    await h.app.handleLogin({ preventDefault() { } });
     await h.flushMicrotasks(10);
 
     assert.equal(h.app.state.session?.role, 'student');

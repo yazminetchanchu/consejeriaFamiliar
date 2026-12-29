@@ -20,7 +20,7 @@ function nextFutureDowDate(targetDow, minDaysAhead = 3) {
 test('Flujo E2E Admin 1: Arranque con BD vacía -> login admin -> configuración inicial -> agendar serie fija y sesión de Alta', async () => {
   const engine = createMockFirebaseEngine({
     initialUsers: [
-      { uid: 'adm_1', email: 'flavia@licflavia.online', password: 'PasswordSegura123!' }
+      { uid: 'adm_1', email: 'admin@consejeriafamiliar.online', password: 'PasswordSegura123!' }
     ],
     initialData: {
       admins: { adm_1: { active: true } },
@@ -59,9 +59,9 @@ test('Flujo E2E Admin 1: Arranque con BD vacía -> login admin -> configuración
 
     // 1) Login admin con email y contraseña
     h.app.toggleAdminLogin(true);
-    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'flavia@licflavia.online';
+    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'admin@consejeriafamiliar.online';
     h.registerEl('adm-pass', 'INPUT', h.appEl).value = 'PasswordSegura123!';
-    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.app.handleAdminLogin({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(h.app.state.session?.role, 'admin');
@@ -110,7 +110,7 @@ test('Flujo E2E Admin 1: Arranque con BD vacía -> login admin -> configuración
     h.app.setAdmAgField('count', 2);
     h.registerEl('ag-note', 'INPUT', h.modalBoxEl).value = 'Seguimiento quincenal';
 
-    await h.app.saveAdminAgendar({ preventDefault() {} });
+    await h.app.saveAdminAgendar({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(h.app.getActiveModal().type, null);
@@ -132,7 +132,7 @@ test('Flujo E2E Admin 1: Arranque con BD vacía -> login admin -> configuración
     h.app.setAdmAgField('isLast', true);
     h.registerEl('ag-note', 'INPUT', h.modalBoxEl).value = 'Encuentro de cierre';
 
-    await h.app.saveAdminAgendar({ preventDefault() {} });
+    await h.app.saveAdminAgendar({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     const diegoAppts = h.app.state.appts.filter((a) => a.studentId === 'stu_2');
@@ -200,7 +200,7 @@ test('Flujo E2E Admin 2: Búsqueda de consultantes -> ficha -> edición de datos
     // 2) Editar email y residencia desde ficha -> confirmar persistencia
     h.registerEl('ficha-email', 'INPUT', h.modalBoxEl).value = 'elena.nueva@mail.com';
     h.registerEl('ficha-tz', 'SELECT', h.modalBoxEl).value = 'America/New_York';
-    await h.app.saveAdminStudentData({ preventDefault() {} }, 'stu_1');
+    await h.app.saveAdminStudentData({ preventDefault() { } }, 'stu_1');
     await h.flushMicrotasks(8);
 
     const storedStu = engine.getStoredDoc('students', 'stu_1');

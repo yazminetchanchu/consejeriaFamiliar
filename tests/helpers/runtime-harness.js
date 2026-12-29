@@ -582,7 +582,7 @@ export function createMockFirebaseEngine({ initialData = {}, initialUsers = [] }
  * Loads a fresh isolated instance of src/firebase.js wired to the provided mock engine.
  * Compatible with Node 20+ and Node 24+ (no registerHooks required).
  */
-export async function loadFirebaseModule({ engine, env = {}, authApi = null } = {}) {
+export async function loadFirebaseModule({ engine, env = {}, authApi = null, navigatorMock = null } = {}) {
   const id = `fb_${++_instanceSeq}`;
   const fullEnv = {
     VITE_APP_ENV: 'production',
@@ -598,17 +598,20 @@ export async function loadFirebaseModule({ engine, env = {}, authApi = null } = 
     ...env
   };
 
+  const navObj = navigatorMock || { onLine: true };
+
   globalThis.__TEST_FB__[id] = {
     app: engine.appApi,
     auth: authApi || engine.authApi,
     firestore: engine.firestoreApi,
-    env: fullEnv
+    env: fullEnv,
+    navigator: navObj
   };
 
   let src = fs.readFileSync(path.join(rootDir, 'src', 'firebase.js'), 'utf8');
   src = src.replace(
     /import\s*\{([\s\S]*?)\}\s*from\s*['"]firebase\/app['"];/,
-    `const {$1} = globalThis.__TEST_FB__['${id}'].app;`
+    `const {$1} = globalThis.__TEST_FB__['${id}'].app;\nconst navigator = globalThis.__TEST_FB__['${id}'].navigator;`
   );
   src = src.replace(
     /import\s*\{([\s\S]*?)\}\s*from\s*['"]firebase\/auth['"];/,
@@ -712,24 +715,29 @@ export async function loadAppModule({
   loadBackendFn = null,
   env = {},
   initialStorage = {},
+  initialSessionStorage = {},
   storageThrowOnSet = false,
   storageThrowOnGet = false,
   windowOpenImpl = null,
   manualRaf = false,
-  clipboardFails = false
+  clipboardFails = false,
+  initialOnline = true,
+  navigatorMock = null,
+  fetchImpl = null
 } = {}) {
   const id = `app_${++_instanceSeq}`;
   const prevGlobals = {
     window: globalThis.window,
     document: globalThis.document,
     localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
     requestAnimationFrame: globalThis.requestAnimationFrame
   };
 
   const elements = new Map();
   const docListeners = new Map();
   const doc = {
-    title: 'Lic. Flavia',
+    title: 'Flavia Intorre · Terapia Familiar y Consejería Online',
     visibilityState: 'visible',
     activeElement: null,
     body: createMockElement('body', 'BODY'),
@@ -820,6 +828,20 @@ export async function loadAppModule({
     _map: storageMap
   };
 
+  const sessionStorageMap = new Map(Object.entries(initialSessionStorage));
+  const sessionStorageMock = {
+    getItem(k) {
+      return sessionStorageMap.has(k) ? sessionStorageMap.get(k) : null;
+    },
+    setItem(k, v) {
+      sessionStorageMap.set(k, String(v));
+    },
+    removeItem(k) {
+      sessionStorageMap.delete(k);
+    },
+    _map: sessionStorageMap
+  };
+
   const openedWindows = [];
   const defaultOpen = (url, target) => {
     const win = {
@@ -843,9 +865,35 @@ export async function loadAppModule({
     return win;
   };
 
+  let reloadCount = 0;
+  let currentFetchImpl = fetchImpl;
+  const winListeners = new Map();
   const win = {
-    location: { hostname: 'licflavia.online' },
-    open: windowOpenImpl || defaultOpen
+    location: {
+      hostname: 'consejeriafamiliar-online.web.app',
+      href: 'https://consejeriafamiliar-online.web.app/',
+      reload() {
+        reloadCount += 1;
+      },
+      replace() {
+        reloadCount += 1;
+      }
+    },
+    sessionStorage: sessionStorageMock,
+    fetch: (...args) => {
+      if (typeof currentFetchImpl === 'function') return currentFetchImpl(...args);
+      return Promise.reject(new Error('fetch-not-mocked'));
+    },
+    open: windowOpenImpl || defaultOpen,
+    addEventListener(ev, fn) {
+      if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+      winListeners.get(ev).add(fn);
+    },
+    dispatchEvent(ev) {
+      const type = typeof ev === 'string' ? ev : ev.type;
+      const fns = winListeners.get(type);
+      if (fns) fns.forEach((fn) => fn(ev));
+    }
   };
 
   const rafQueue = [];
@@ -861,6 +909,7 @@ export async function loadAppModule({
   globalThis.window = win;
   globalThis.document = doc;
   globalThis.localStorage = localStorageMock;
+  globalThis.sessionStorage = sessionStorageMock;
   globalThis.requestAnimationFrame = rafFn;
 
   let backendImportCalls = 0;
@@ -871,13 +920,18 @@ export async function loadAppModule({
   };
 
   const copiedTexts = [];
-  const navigatorMock = {
-    clipboard: {
-      async writeText(text) {
-        if (clipboardFails) throw new Error('Clipboard blocked');
-        copiedTexts.push(String(text));
-      }
+  const resolvedNavigator = navigatorMock || { onLine: initialOnline };
+  if (typeof resolvedNavigator.onLine !== 'boolean') resolvedNavigator.onLine = initialOnline;
+  resolvedNavigator.clipboard = {
+    async writeText(text) {
+      if (clipboardFails) throw new Error('Clipboard blocked');
+      copiedTexts.push(String(text));
     }
+  };
+
+  const fetchWrapper = (...args) => {
+    if (typeof currentFetchImpl === 'function') return currentFetchImpl(...args);
+    return Promise.reject(new Error('fetch-not-mocked'));
   };
 
   globalThis.__TEST_APP__[id] = {
@@ -886,8 +940,10 @@ export async function loadAppModule({
       window: win,
       document: doc,
       localStorage: localStorageMock,
+      sessionStorage: sessionStorageMock,
       requestAnimationFrame: rafFn,
-      navigator: navigatorMock
+      navigator: resolvedNavigator,
+      fetch: fetchWrapper
     },
     loadBackend: () => {
       backendImportCalls += 1;
@@ -906,7 +962,7 @@ export async function loadAppModule({
   src = src.replace(/import\s+['"]\.\/styles\.css['"];?\r?\n?/, '');
   src = src.replace(
     /from\s*['"]\.\/domain\.js['"];?/,
-      `from '${domainUrl}';\nconst { window, document, localStorage, requestAnimationFrame, navigator } = globalThis.__TEST_APP__['${id}'].globals;`
+    `from '${domainUrl}';\nconst { window, document, localStorage, sessionStorage, requestAnimationFrame, navigator, fetch } = globalThis.__TEST_APP__['${id}'].globals;`
   );
   src = src.replace(/import\(['"]\.\/firebase\.js['"]\)/g, `globalThis.__TEST_APP__['${id}'].loadBackend()`);
   src = src.replace(/import\.meta\.env/g, `globalThis.__TEST_APP__['${id}'].env`);
@@ -1006,7 +1062,16 @@ export const __test = {
   getAdminNotesMap: () => _adminNotesMap,
   setRdraft: (next) => { rDraft = next; },
   setCancelCtx: (next) => { cancelCtx = next; },
-  setAdmAg: (next) => { admAg = next; }
+  setAdmAg: (next) => { admAg = next; },
+  BUILD_ID,
+  hasActiveHold,
+  shouldDeferBuildReload,
+  checkForBuildUpdate,
+  applyPendingBuildUpdateIfSafe,
+  reconcileUncertainBooking,
+  syncStoredBuildId,
+  createIdempotencyKey,
+  buildCalendarMonthHTML
 };
 // instance=${id}
 `;
@@ -1018,6 +1083,8 @@ export const __test = {
     window: win,
     document: doc,
     localStorage: localStorageMock,
+    sessionStorage: sessionStorageMock,
+    navigator: resolvedNavigator,
     elements,
     registerEl,
     appEl,
@@ -1029,6 +1096,14 @@ export const __test = {
     toasts,
     openedWindows,
     copiedTexts,
+    getReloadCount: () => reloadCount,
+    setFetchImpl: (fn) => {
+      currentFetchImpl = fn;
+    },
+    setOnline(online) {
+      resolvedNavigator.onLine = Boolean(online);
+      win.dispatchEvent({ type: online ? 'online' : 'offline' });
+    },
     getRenderCount: () => renderCount,
     resetRenderCount: () => {
       renderCount = 0;
@@ -1055,6 +1130,7 @@ export const __test = {
       if (globalThis.window === win) globalThis.window = prevGlobals.window;
       if (globalThis.document === doc) globalThis.document = prevGlobals.document;
       if (globalThis.localStorage === localStorageMock) globalThis.localStorage = prevGlobals.localStorage;
+      if (globalThis.sessionStorage === sessionStorageMock) globalThis.sessionStorage = prevGlobals.sessionStorage;
       if (globalThis.requestAnimationFrame === rafFn) globalThis.requestAnimationFrame = prevGlobals.requestAnimationFrame;
     }
   };

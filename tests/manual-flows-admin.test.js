@@ -20,7 +20,7 @@ function nextFutureDowDate(targetDow, minDaysAhead = 3) {
 test('M3.1: Acceso Admin oculta botón flotante de WhatsApp y navega por las 3 secciones (desktop y mobile)', async () => {
   const engine = createMockFirebaseEngine({
     initialUsers: [
-      { uid: 'adm_1', email: 'flavia@licflavia.online', password: 'AdminPassword1!' }
+      { uid: 'adm_1', email: 'admin@consejeriafamiliar.online', password: 'AdminPassword1!' }
     ],
     initialData: {
       config: { rules: makeTestRules({ whatsappNumber: '5491155554444' }) },
@@ -35,9 +35,9 @@ test('M3.1: Acceso Admin oculta botón flotante de WhatsApp y navega por las 3 s
     assert.equal(h.waFloatEl.hidden, false, 'En portada sin sesión el WhatsApp debe estar visible');
 
     h.app.toggleAdminLogin(true);
-    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'flavia@licflavia.online';
+    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'admin@consejeriafamiliar.online';
     h.registerEl('adm-pass', 'INPUT', h.appEl).value = 'AdminPassword1!';
-    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.app.handleAdminLogin({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(h.app.state.session?.role, 'admin');
@@ -186,7 +186,7 @@ test('M3.3: Agenda diaria, comparador horario, Copiar día (portapapeles + fallb
     h.app.setAdmAgField('modality', 'quincenal');
     h.app.setAdmAgField('count', 2);
     h.registerEl('ag-note', 'INPUT', h.modalBoxEl).value = 'Seguimiento quincenal';
-    await h.app.saveAdminAgendar({ preventDefault() {} });
+    await h.app.saveAdminAgendar({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(engine.getStoredDoc('students', 'stu_1').processStatus, 'Activo');
@@ -208,7 +208,7 @@ test('M3.3: Agenda diaria, comparador horario, Copiar día (portapapeles + fallb
     h.app.setAdmAgField('modality', 'suelta');
     h.app.setAdmAgField('isLast', true);
     h.registerEl('ag-note', 'INPUT', h.modalBoxEl).value = 'Último encuentro';
-    await h.app.saveAdminAgendar({ preventDefault() {} });
+    await h.app.saveAdminAgendar({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(engine.getStoredDoc('students', 'stu_2').processStatus, 'Alta');
@@ -288,7 +288,7 @@ test('M3.4: Búsqueda por nombre/DNI/correo/país, ficha, notas privadas aislada
     h.app.openFicha('stu_1');
     h.registerEl('ficha-email', 'INPUT', h.modalBoxEl).value = 'elena.editada@mail.com';
     h.registerEl('ficha-tz', 'SELECT', h.modalBoxEl).value = 'America/New_York';
-    await h.app.saveAdminStudentData({ preventDefault() {} }, 'stu_1');
+    await h.app.saveAdminStudentData({ preventDefault() { } }, 'stu_1');
 
     h.registerEl('ficha-notes', 'TEXTAREA', h.modalBoxEl).value = 'Nota clínica estrictamente privada';
     await h.app.saveAdminNotes('stu_1');

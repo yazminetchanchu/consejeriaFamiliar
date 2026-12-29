@@ -117,3 +117,49 @@ test('Configuración admin prod: DNI y correo de recuperación configurados sin 
   assert.match(prodEnv, /^VITE_ADMIN_EMAIL=yazminetchanchu@gmail\.com$/m);
   assert.doesNotMatch(prodEnv, /PASSWORD/i, '.env.production no debe incluir ninguna contraseña');
 });
+
+test('Branding limpio y caché estricta no-cache para index.html y version.json', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src', 'app.js'), 'utf8');
+  const domainSrc = fs.readFileSync(path.join(rootDir, 'src', 'domain.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+
+  // Sin referencias residuales a psicología ni Lic. Flavia en artefactos visibles
+  for (const [label, content] of [
+    ['index.html', html],
+    ['src/app.js', appSrc],
+    ['src/domain.js', domainSrc],
+    ['README.md', readme],
+    ['package.json name', pkg.name]
+  ]) {
+    assert.doesNotMatch(content, /psicolog/i, `${label} no debe contener referencias residuales a psicología`);
+    assert.doesNotMatch(content, /Lic\.\s*Flavia/i, `${label} no debe contener referencias residuales a "Lic. Flavia"`);
+  }
+  assert.doesNotMatch(domainSrc, /@licflavia\.online/i, 'domain.js no debe usar dominio @licflavia.online en .ics');
+  assert.doesNotMatch(appSrc, /flavia@email\.com/i, 'app.js no debe usar placeholder flavia@email.com');
+
+  // Meta tags de no-cache y app-build-id en index.html
+  assert.match(html, /<meta\s+name="app-build-id"\s+content="__APP_BUILD_ID__"/i);
+  assert.match(html, /http-equiv="Cache-Control"\s+content="no-cache,\s*no-store,\s*must-revalidate"/i);
+
+  // Headers no-cache estrictos en firebase.json y firebase.dev.json
+  for (const cfgName of ['firebase.json', 'firebase.dev.json']) {
+    const cfg = JSON.parse(fs.readFileSync(path.join(rootDir, cfgName), 'utf8'));
+    const sites = Array.isArray(cfg.hosting) ? cfg.hosting : [cfg.hosting];
+    for (const site of sites) {
+      const idxRule = site.headers.find((h) => h.source === '/index.html');
+      const rootRule = site.headers.find((h) => h.source === '/');
+      const verRule = site.headers.find((h) => h.source === '/version.json');
+      assert.ok(idxRule, `${cfgName} (${site.target}) debe definir headers para /index.html`);
+      assert.ok(rootRule, `${cfgName} (${site.target}) debe definir headers para /`);
+      assert.ok(verRule, `${cfgName} (${site.target}) debe definir headers para /version.json`);
+      for (const rule of [idxRule, rootRule, verRule]) {
+        const cc = rule.headers.find((x) => x.key === 'Cache-Control')?.value || '';
+        assert.match(cc, /no-cache/i);
+        assert.match(cc, /no-store/i);
+        assert.match(cc, /must-revalidate/i);
+      }
+    }
+  }
+});

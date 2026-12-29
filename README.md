@@ -1,4 +1,4 @@
-# Lic. Flavia · Psicología Online
+# Flavia Intorre · Terapia Familiar y Consejería Online
 
 Aplicación web de gestión de turnos y seguimiento online (Vite + Firebase Auth + Cloud Firestore Enterprise + Firebase Hosting).
 

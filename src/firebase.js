@@ -121,6 +121,69 @@ export function isSyntheticDniEmail(email) {
   return typeof email === 'string' && email.endsWith(`@${DNI_AUTH_DOMAIN}`);
 }
 
+const envWriteTimeout = Number(import.meta.env.VITE_WRITE_TIMEOUT_MS);
+const envVerifyTimeout = Number(import.meta.env.VITE_VERIFY_TIMEOUT_MS);
+export const DEFAULT_WRITE_TIMEOUT_MS = Number.isFinite(envWriteTimeout) && envWriteTimeout > 0 ? envWriteTimeout : 12000;
+export const DEFAULT_VERIFY_TIMEOUT_MS = Number.isFinite(envVerifyTimeout) && envVerifyTimeout > 0 ? envVerifyTimeout : 8000;
+
+export function isBrowserOnline() {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
+}
+
+export function createAppError(code, message = code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+export function assertOnline() {
+  if (!isBrowserOnline()) {
+    throw createAppError('NETWORK_OFFLINE', 'Sin conexión a internet.');
+  }
+}
+
+export function withTimeout(promise, ms = DEFAULT_WRITE_TIMEOUT_MS, code = 'REQUEST_TIMEOUT') {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  let timer = null;
+  return new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(createAppError(code, 'Tiempo de espera agotado al conectar con el servidor.'));
+    }, ms);
+    if (typeof timer?.unref === 'function') timer.unref();
+    Promise.resolve(promise).then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+export function isUncertainNetworkError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'request_timeout' ||
+    code === 'network_offline' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'auth/network-request-failed' ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('timeout') ||
+    msg.includes('unavailable') ||
+    msg.includes('failed to fetch')
+  );
+}
+
 // Traducción amigable de errores de autenticación y red
 export function formatFirebaseError(err, fallback = 'Ocurrió un error de conexión. Intenta nuevamente.') {
   const code = err?.code || err?.message || '';
@@ -129,6 +192,16 @@ export function formatFirebaseError(err, fallback = 'Ocurrió un error de conexi
       return 'No encontramos una sesión registrada con ese DNI. Creá tu usuario primero con tus datos.';
     case 'DNI_EXISTS':
       return 'Ese DNI ya está registrado. Ingresá directamente con tu DNI desde la pestaña Ingresar.';
+    case 'NETWORK_OFFLINE':
+      return 'Sin conexión a internet. Necesitas conexión activa para confirmar esta acción.';
+    case 'REQUEST_TIMEOUT':
+    case 'deadline-exceeded':
+      return 'Sin conexión estable: el servidor tardó demasiado en responder. Verifica tu red antes de reintentar.';
+    case 'BOOKING_STATE_UNCERTAIN':
+      return 'Se cortó la conexión al confirmar. Cuando recuperes red verificaremos el estado de tu turno automáticamente.';
+    case 'unavailable':
+    case 'aborted':
+      return 'Sin conexión con el servidor. Verifica tu red e intenta nuevamente.';
     case 'auth/email-already-in-use':
       return 'Ya existe una cuenta registrada con ese correo electrónico.';
     case 'auth/invalid-email':
@@ -361,9 +434,10 @@ export function subscribeClinicRules(onData, onError) {
   );
 }
 
-export async function saveClinicRules(rules) {
+export async function saveClinicRules(rules, { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
+  assertOnline();
   const sanitized = sanitizeRulesForFirestore(rules);
-  await setDoc(doc(db, 'config', 'rules'), sanitized);
+  await withTimeout(setDoc(doc(db, 'config', 'rules'), sanitized), timeoutMs, 'REQUEST_TIMEOUT');
   return normalizeClinicRulesDoc({ exists: () => true, data: () => sanitized });
 }
 
@@ -588,13 +662,41 @@ export async function loadAdminWorkspace() {
   return { students, appts, busySlots };
 }
 
-// Consulta fresca al servidor de horarios ocupados futuros antes de confirmar o reprogramar un turno
-export async function fetchActiveBusySlots() {
+// Consulta estricta al servidor (sin caché offline) de horarios ocupados futuros antes de confirmar o reprogramar un turno
+export async function fetchActiveBusySlots({ timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
+  assertOnline();
   const cutoffIso = new Date(Date.now() - 3600000).toISOString();
-  const snap = await getFreshDocs(
-    query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso))
+  const snap = await withTimeout(
+    getDocsFromServer(
+      query(collection(db, 'bookedSlots'), where('status', '==', 'Confirmado'), where('end', '>', cutoffIso))
+    ),
+    timeoutMs,
+    'REQUEST_TIMEOUT'
   );
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+// Re-consulta directa al servidor para reconciliar estado incierto tras corte de red o timeout
+export async function verifyAppointmentsOnServer(apptIds, { timeoutMs = DEFAULT_VERIFY_TIMEOUT_MS } = {}) {
+  assertOnline();
+  const ids = Array.isArray(apptIds) ? apptIds.filter(Boolean) : [];
+  if (ids.length === 0) return { confirmed: [], missingIds: [] };
+  const snaps = await withTimeout(
+    Promise.all(ids.map((id) => getDocFromServer(doc(db, 'appointments', id)))),
+    timeoutMs,
+    'REQUEST_TIMEOUT'
+  );
+  const confirmed = [];
+  const missingIds = [];
+  for (let i = 0; i < ids.length; i++) {
+    const snap = snaps[i];
+    if (snap && snap.exists()) {
+      confirmed.push({ id: snap.id, ...snap.data() });
+    } else {
+      missingIds.push(ids[i]);
+    }
+  }
+  return { confirmed: sortAppointmentsByStart(confirmed), missingIds };
 }
 
 // Consulta fresca al servidor de turnos futuros activos para administración (antes de guardar cambios de reglas)
@@ -607,30 +709,52 @@ export async function fetchFutureActiveAppointments() {
   return list.filter(a => a.status !== 'Cancelado' && a.status !== 'Asistió');
 }
 
-export async function updateStudentProfileDoc(uid, { email, residenceTz }) {
-  await updateDoc(doc(db, 'students', uid), {
-    email: email.trim().toLowerCase(),
-    residenceTz,
-    updatedAt: serverTimestamp()
-  });
+export async function updateStudentProfileDoc(uid, { email, residenceTz }, { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
+  assertOnline();
+  await withTimeout(
+    updateDoc(doc(db, 'students', uid), {
+      email: email.trim().toLowerCase(),
+      residenceTz,
+      updatedAt: serverTimestamp()
+    }),
+    timeoutMs,
+    'REQUEST_TIMEOUT'
+  );
 }
 
-export async function updateStudentStatusDoc(uid, processStatus) {
-  await updateDoc(doc(db, 'students', uid), {
-    processStatus,
-    updatedAt: serverTimestamp()
-  });
+export async function updateStudentStatusDoc(uid, processStatus, { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
+  assertOnline();
+  await withTimeout(
+    updateDoc(doc(db, 'students', uid), {
+      processStatus,
+      updatedAt: serverTimestamp()
+    }),
+    timeoutMs,
+    'REQUEST_TIMEOUT'
+  );
 }
 
-export async function saveStudentPrivateNotesDoc(uid, notes) {
-  await setDoc(doc(db, 'studentNotes', uid), {
-    notes: String(notes || '').slice(0, 10000),
-    updatedAt: serverTimestamp()
-  });
+export async function saveStudentPrivateNotesDoc(uid, notes, { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}) {
+  assertOnline();
+  await withTimeout(
+    setDoc(doc(db, 'studentNotes', uid), {
+      notes: String(notes || '').slice(0, 10000),
+      updatedAt: serverTimestamp()
+    }),
+    timeoutMs,
+    'REQUEST_TIMEOUT'
+  );
 }
 
-// Crea uno o varios turnos + sus espejos en bookedSlots en una escritura atómica
-export async function createAppointmentsBatch(appts, studentUid, nextProcessStatus = null) {
+// Crea uno o varios turnos + sus espejos en bookedSlots en una escritura atómica (online-only, sin cola offline)
+export async function createAppointmentsBatch(
+  appts,
+  studentUid,
+  nextProcessStatus = null,
+  { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS, idempotencyKey = null } = {}
+) {
+  assertOnline();
+  void idempotencyKey;
   const batch = writeBatch(db);
   for (const appt of appts) {
     const apptRef = doc(db, 'appointments', appt.id);
@@ -662,11 +786,16 @@ export async function createAppointmentsBatch(appts, studentUid, nextProcessStat
       updatedAt: serverTimestamp()
     });
   }
-  await batch.commit();
+  await withTimeout(batch.commit(), timeoutMs, 'REQUEST_TIMEOUT');
 }
 
-// Reprograma un turno + su espejo en bookedSlots en una escritura atómica
-export async function rescheduleAppointmentDoc(apptId, { start, end, tz }) {
+// Reprograma un turno + su espejo en bookedSlots en una escritura atómica (online-only)
+export async function rescheduleAppointmentDoc(
+  apptId,
+  { start, end, tz },
+  { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}
+) {
+  assertOnline();
   const batch = writeBatch(db);
   batch.update(doc(db, 'appointments', apptId), {
     start,
@@ -680,11 +809,15 @@ export async function rescheduleAppointmentDoc(apptId, { start, end, tz }) {
     end,
     status: 'Confirmado'
   });
-  await batch.commit();
+  await withTimeout(batch.commit(), timeoutMs, 'REQUEST_TIMEOUT');
 }
 
-// Cancela uno o varios turnos + libera sus bookedSlots + opcionalmente actualiza processStatus
-export async function cancelAppointmentsBatch({ items, studentUid, nextProcessStatus = null }) {
+// Cancela uno o varios turnos + libera sus bookedSlots + opcionalmente actualiza processStatus (online-only)
+export async function cancelAppointmentsBatch(
+  { items, studentUid, nextProcessStatus = null },
+  { timeoutMs = DEFAULT_WRITE_TIMEOUT_MS } = {}
+) {
+  assertOnline();
   const batch = writeBatch(db);
   for (const item of items) {
     const patch = {
@@ -704,5 +837,5 @@ export async function cancelAppointmentsBatch({ items, studentUid, nextProcessSt
       updatedAt: serverTimestamp()
     });
   }
-  await batch.commit();
+  await withTimeout(batch.commit(), timeoutMs, 'REQUEST_TIMEOUT');
 }

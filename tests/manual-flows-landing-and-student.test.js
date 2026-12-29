@@ -29,7 +29,8 @@ test('M1.1: Portada inicial sin sesión carga al instante y muestra/oculta botó
     await hEmpty.flushMicrotasks(8);
     assert.equal(hEmpty.waFloatEl.hidden, true);
     assert.equal(hEmpty.waFloatEl.href, '#');
-    assert.match(hEmpty.appEl.innerHTML, /Lic\.\s*Flavia/i);
+    assert.match(hEmpty.appEl.innerHTML, /Flavia Intorre/i);
+    assert.doesNotMatch(hEmpty.appEl.innerHTML, /Lic\.\s*Flavia|psicolog/i);
   } finally {
     hEmpty.cleanup();
     fbEmpty.cleanup();
@@ -88,7 +89,7 @@ test('M1.2: Portada mobile conserva descripción, abre panel lateral de acceso y
 test('M1.3: Validaciones de registro, ingreso con DNI inexistente, contraseña admin incorrecta y recuperación', async () => {
   const engine = createMockFirebaseEngine({
     initialUsers: [
-      { uid: 'adm_1', email: 'flavia@licflavia.online', password: 'ClaveCorrecta123!' }
+      { uid: 'adm_1', email: 'admin@consejeriafamiliar.online', password: 'ClaveCorrecta123!' }
     ],
     initialData: {
       config: { rules: makeTestRules() },
@@ -110,30 +111,30 @@ test('M1.3: Validaciones de registro, ingreso con DNI inexistente, contraseña a
     h.registerEl('reg-tz', 'SELECT', h.appEl).value = ARG_TZ;
 
     h.toasts.length = 0;
-    await h.app.handleRegister({ preventDefault() {} });
+    await h.app.handleRegister({ preventDefault() { } });
     assert.ok(h.toasts.some((t) => /nombre y apellido/i.test(t.msg)));
     assert.equal(engine.metrics.writes.createUser, 0);
 
     h.elements.get('reg-name').value = 'Ana';
     h.elements.get('reg-last').value = 'Pérez';
     h.toasts.length = 0;
-    await h.app.handleRegister({ preventDefault() {} });
+    await h.app.handleRegister({ preventDefault() { } });
     assert.ok(h.toasts.some((t) => /DNI válido/i.test(t.msg)));
     assert.equal(engine.metrics.writes.createUser, 0);
 
     // 2) Ingreso con DNI no registrado -> aviso claro
     h.registerEl('log-dni', 'INPUT', h.appEl).value = '99887766';
     h.toasts.length = 0;
-    await h.app.handleLogin({ preventDefault() {} });
+    await h.app.handleLogin({ preventDefault() { } });
     assert.equal(h.app.state.session, null);
     assert.ok(h.toasts.some((t) => /No encontramos una sesión registrada con ese DNI/i.test(t.msg)));
 
     // 3) Admin login con contraseña errónea -> error amigable
     h.app.toggleAdminLogin(true);
-    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'flavia@licflavia.online';
+    h.registerEl('adm-email', 'INPUT', h.appEl).value = 'admin@consejeriafamiliar.online';
     h.registerEl('adm-pass', 'INPUT', h.appEl).value = 'ClaveEquivocada';
     h.toasts.length = 0;
-    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.app.handleAdminLogin({ preventDefault() { } });
     assert.equal(h.app.state.session, null);
     assert.ok(h.toasts.some((t) => /Correo o contraseña incorrectos/i.test(t.msg)));
 
@@ -144,7 +145,7 @@ test('M1.3: Validaciones de registro, ingreso con DNI inexistente, contraseña a
     assert.equal(engine.metrics.writes.resetPassword, 0);
     assert.ok(h.toasts.some((t) => /Escribe primero tu correo/i.test(t.msg)));
 
-    h.elements.get('adm-email').value = 'flavia@licflavia.online';
+    h.elements.get('adm-email').value = 'admin@consejeriafamiliar.online';
     h.toasts.length = 0;
     await h.app.handleForgotPassword();
     assert.equal(engine.metrics.writes.resetPassword, 1);
@@ -173,7 +174,7 @@ test('M2.1 + M2.2 + M2.3: Registro España (DNI con puntos) -> calendario mensua
     h.registerEl('reg-birth', 'INPUT', h.appEl).value = '1992-05-10';
     h.registerEl('reg-tz', 'SELECT', h.appEl).value = 'Europe/Madrid';
 
-    await h.app.handleRegister({ preventDefault() {} });
+    await h.app.handleRegister({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     const uid = h.app.state.session?.uid;
@@ -197,7 +198,7 @@ test('M2.1 + M2.2 + M2.3: Registro España (DNI con puntos) -> calendario mensua
 
     h.app.selectBookingSlot(chosen.start, chosen.end);
     h.registerEl('f-note', 'INPUT', h.appEl).value = 'Primera entrevista';
-    await h.app.confirmStudentBooking({ preventDefault() {} });
+    await h.app.confirmStudentBooking({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.ok(h.app.state.receipt);
@@ -222,7 +223,7 @@ test('M2.1 + M2.2 + M2.3: Registro España (DNI con puntos) -> calendario mensua
     assert.equal(h.app.state.session, null);
 
     h.registerEl('log-dni', 'INPUT', h.appEl).value = '90111222';
-    await h.app.handleLogin({ preventDefault() {} });
+    await h.app.handleLogin({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     h.app.setStudentTab('my');
@@ -246,13 +247,13 @@ test('M2.1 + M2.2 + M2.3: Registro España (DNI con puntos) -> calendario mensua
   try {
     await hBlocked.flushMicrotasks(8);
     hBlocked.registerEl('log-dni', 'INPUT', hBlocked.appEl).value = '90111222';
-    await hBlocked.app.handleLogin({ preventDefault() {} });
+    await hBlocked.app.handleLogin({ preventDefault() { } });
     await hBlocked.flushMicrotasks(8);
 
     const nextSlot = hBlocked.app.getFreeSlots('Europe/Madrid')[0];
     hBlocked.app.selectBookingSlot(nextSlot.start, nextSlot.end);
     hBlocked.registerEl('f-note', 'INPUT', hBlocked.appEl).value = 'Segunda consulta';
-    await hBlocked.app.confirmStudentBooking({ preventDefault() {} });
+    await hBlocked.app.confirmStudentBooking({ preventDefault() { } });
     await hBlocked.flushMicrotasks(8);
 
     assert.equal(hBlocked.app.getActiveModal().type, 'whatsapp');
@@ -318,7 +319,7 @@ test('M2.4 + M2.5 + M2.6: Serie fija (vista previa feriado/ocupado) -> reprogram
     assert.match(h.appEl.innerHTML, /Ocupado/);
 
     h.registerEl('f-note', 'INPUT', h.appEl).value = 'Serie semanal';
-    await h.app.confirmStudentBooking({ preventDefault() {} });
+    await h.app.confirmStudentBooking({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.match(h.appEl.innerHTML, /Sesión fija semanal · 2 encuentros/);
@@ -373,7 +374,7 @@ test('M2.4 + M2.5 + M2.6: Serie fija (vista previa feriado/ocupado) -> reprogram
     h.app.updateCancelAltaHint();
     assert.equal(hintEl.classList.contains('hidden'), true);
 
-    await h.app.applyCancelFlow({ preventDefault() {} }, appt1.id, 'student');
+    await h.app.applyCancelFlow({ preventDefault() { } }, appt1.id, 'student');
     await h.flushMicrotasks(8);
 
     assert.equal(engine.getStoredDoc('appointments', appt1.id).status, 'Cancelado');
@@ -455,7 +456,7 @@ test('M2.7 + M2.8: Bloqueo UI por minHours (<12 hs), cambio temporal de país y 
     h.app.setStudentTab('profile');
     h.registerEl('prof-email', 'INPUT', h.appEl).value = 'paula.arg@mail.com';
     h.registerEl('prof-tz', 'SELECT', h.appEl).value = ARG_TZ;
-    await h.app.saveStudentProfile({ preventDefault() {} });
+    await h.app.saveStudentProfile({ preventDefault() { } });
     await h.flushMicrotasks(8);
   } finally {
     h.cleanup();
@@ -513,7 +514,7 @@ test('Prod Admin: ingreso con DNI (con o sin puntos) y recuperación con mail pr
     h.registerEl('adm-email', 'INPUT', h.appEl).value = '11222333';
     h.registerEl('adm-pass', 'INPUT', h.appEl).value = '000000';
     h.toasts.length = 0;
-    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.app.handleAdminLogin({ preventDefault() { } });
     assert.equal(engine.metrics.writes.signIn, 0);
     assert.ok(h.toasts.some((t) => /DNI o contraseña incorrectos/i.test(t.msg)));
 
@@ -526,7 +527,7 @@ test('Prod Admin: ingreso con DNI (con o sin puntos) y recuperación con mail pr
 
     const recEl = h.registerEl('adm-recovery-email', 'INPUT', h.appEl);
     recEl.value = 'yazminetchanchu@gmail.com';
-    await h.app.handleForgotPassword({ preventDefault() {} });
+    await h.app.handleForgotPassword({ preventDefault() { } });
     assert.deepEqual(resetEmails, ['yazminetchanchu@gmail.com']);
     assert.equal(h.app.state.showAdminRecovery, false);
 
@@ -535,13 +536,13 @@ test('Prod Admin: ingreso con DNI (con o sin puntos) y recuperación con mail pr
     const recEl2 = h.registerEl('adm-recovery-email', 'INPUT', h.appEl);
     recEl2.value = 'otro.correo@gmail.com';
     h.app.setAdminRecoveryEmail('otro.correo@gmail.com');
-    await h.app.handleForgotPassword({ preventDefault() {} });
+    await h.app.handleForgotPassword({ preventDefault() { } });
     assert.deepEqual(resetEmails, ['yazminetchanchu@gmail.com', 'otro.correo@gmail.com']);
 
     // 5) Ingreso admin con DNI formateado con puntos y contraseña válida
     h.registerEl('adm-email', 'INPUT', h.appEl).value = '23.939.605';
     h.registerEl('adm-pass', 'INPUT', h.appEl).value = '000000';
-    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.app.handleAdminLogin({ preventDefault() { } });
     await h.flushMicrotasks(8);
 
     assert.equal(h.app.state.session?.role, 'admin');

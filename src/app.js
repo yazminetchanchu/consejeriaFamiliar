@@ -27,6 +27,7 @@ import {
   addDays,
   toM,
   toH,
+  calendarDayDiff,
   formatDayOffsetBadge,
   getDowInTz,
   getCurrentWeekBounds,
@@ -53,6 +54,9 @@ import {
 } from './domain.js';
 
 const APP_VERSION = '1.0';
+const BUILD_ID_STORAGE_KEY = 'app_build_id_v1';
+const BUILD_RELOAD_GUARD_KEY = 'app_reloaded_build_id_v1';
+const BUILD_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const APP_ENV = import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'production';
 const IS_DEV_ENV = APP_ENV !== 'production';
 const DEV_ADMIN_EMAIL = IS_DEV_ENV
@@ -64,6 +68,46 @@ const DEV_ADMIN_PASSWORD = IS_DEV_ENV
 const HAS_DEV_QUICK_ADMIN = Boolean(IS_DEV_ENV && DEV_ADMIN_EMAIL && DEV_ADMIN_PASSWORD);
 const ADMIN_DNI = normalizeDni(import.meta.env.VITE_ADMIN_DNI || '');
 const ADMIN_EMAIL = String(import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
+
+function resolveCurrentBuildId() {
+  const fromEnv = String(import.meta.env.VITE_BUILD_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  if (typeof __APP_BUILD_ID__ !== 'undefined' && __APP_BUILD_ID__) {
+    return String(__APP_BUILD_ID__).trim();
+  }
+  try {
+    const metaEl = document.querySelector?.('meta[name="app-build-id"]');
+    const content = String(metaEl?.getAttribute?.('content') || '').trim();
+    if (content && content !== '__APP_BUILD_ID__') return content;
+  } catch {
+    // Ignorar si el DOM no soporta querySelector
+  }
+  return 'dev';
+}
+
+const BUILD_ID = resolveCurrentBuildId();
+
+function checkNavigatorOnline() {
+  if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+    return navigator.onLine;
+  }
+  return true;
+}
+
+function createIdempotencyKey(prefix = 'bk') {
+  let raw = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      raw = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+  } catch {
+    // Fallback abajo
+  }
+  if (!raw) {
+    raw = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  }
+  return `${prefix}_${raw}`;
+}
 
 // Carga diferida del backend para que la página inicial pinte al instante
 let _backend = null;
@@ -114,12 +158,27 @@ const ICON = {
 // --- Estado de la aplicación (datos estrictamente desde la base de datos, sin preestablecidos) ---
 const UI_PREFS_KEY = 'flavia_ui_v1';
 
-// Limpiar cualquier caché local heredada de reglas para priorizar siempre la base de datos
-try {
-  localStorage.removeItem('flavia_rules_v1');
-} catch {
-  // Ignorar si localStorage no está disponible
+// Limpiar cualquier caché local heredada de reglas y sincronizar BUILD_ID sin borrar auth ni viewTz
+function syncStoredBuildId() {
+  try {
+    localStorage.removeItem('flavia_rules_v1');
+    const prevBuildId = localStorage.getItem(BUILD_ID_STORAGE_KEY);
+    if (prevBuildId !== BUILD_ID) {
+      localStorage.setItem(BUILD_ID_STORAGE_KEY, BUILD_ID);
+    }
+  } catch {
+    // Ignorar si localStorage no está disponible
+  }
+  try {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : window?.sessionStorage;
+    if (ss && ss.getItem(BUILD_RELOAD_GUARD_KEY) === BUILD_ID) {
+      ss.removeItem(BUILD_RELOAD_GUARD_KEY);
+    }
+  } catch {
+    // Ignorar si sessionStorage no está disponible
+  }
 }
+syncStoredBuildId();
 
 function loadUiPrefs() {
   try {
@@ -153,8 +212,12 @@ const state = {
   showAllDates: false,
   calendarMonth: null,
   bookingSlot: null,
+  bookingIdempotencyKey: null,
   bookingMod: 'suelta',
   bookingNote: '',
+  uncertainBooking: null,
+  isOnline: checkNavigatorOnline(),
+  pendingBuildUpdate: null,
   receipt: null,
   adminTab: uiPrefs.adminTab || 'agenda',
   adminDay: parts(new Date(), ARG_TZ).date,
@@ -258,8 +321,166 @@ function syncWhatsAppFloat() {
   const msg = encodeURIComponent('Hola Flavia, quisiera más información sobre las sesiones online.');
   el.href = `https://wa.me/${waNumber}?text=${msg}`;
 }
+function requireOnlineForAction(actionLabel = 'confirmar esta acción') {
+  state.isOnline = checkNavigatorOnline();
+  if (!state.isOnline) {
+    toast(`Sin conexión a internet. No se puede ${actionLabel} sin red.`, 'error');
+    render({ silent: true });
+    return false;
+  }
+  return true;
+}
+
+function ensureBookingIdempotencyKey() {
+  if (!state.bookingIdempotencyKey) {
+    state.bookingIdempotencyKey = createIdempotencyKey('bk');
+  }
+  return state.bookingIdempotencyKey;
+}
+
+function hasActiveHold() {
+  return Boolean(
+    state.busy ||
+    _savingAdminAgendar ||
+    _registering ||
+    state.bookingSlot ||
+    state.uncertainBooking ||
+    _activeModal.type === 'cambiarTurno' ||
+    _activeModal.type === 'cancelFlow' ||
+    _activeModal.type === 'adminAgendar'
+  );
+}
+
+function shouldDeferBuildReload() {
+  return hasActiveHold() || Boolean(state.receipt);
+}
+
+function extractBuildIdFromHtml(html) {
+  if (typeof html !== 'string') return '';
+  const m =
+    html.match(/<meta\s+[^>]*name=["']app-build-id["'][^>]*content=["']([^"']+)["']/i) ||
+    html.match(/<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']app-build-id["']/i);
+  const val = String(m?.[1] || '').trim();
+  return val && val !== '__APP_BUILD_ID__' ? val : '';
+}
+
+async function fetchRemoteBuildId() {
+  const fetchFn = typeof fetch === 'function' ? fetch : window?.fetch;
+  if (typeof fetchFn !== 'function' || !checkNavigatorOnline()) return null;
+  const ts = Date.now();
+  const reqInit = {
+    cache: 'no-store',
+    headers: { 'Cache-Control': 'no-cache' }
+  };
+
+  try {
+    const res = await fetchFn(`/version.json?b=${ts}`, reqInit);
+    if (res && res.ok) {
+      const text = await res.text();
+      try {
+        const parsed = JSON.parse(text);
+        const id = String(parsed?.buildId || '').trim();
+        if (id && id !== '__APP_BUILD_ID__') return id;
+      } catch {
+        const fromHtml = extractBuildIdFromHtml(text);
+        if (fromHtml) return fromHtml;
+      }
+    }
+  } catch {
+    // Reintentar contra index.html abajo
+  }
+
+  try {
+    const res = await fetchFn(`/index.html?b=${ts}`, reqInit);
+    if (res && res.ok) {
+      const html = await res.text();
+      const fromHtml = extractBuildIdFromHtml(html);
+      if (fromHtml) return fromHtml;
+    }
+  } catch {
+    // Sin conexión o entorno local sin servidor HTTP
+  }
+
+  return null;
+}
+
+function performSafeReloadForBuild(nextBuildId) {
+  if (!nextBuildId || nextBuildId === BUILD_ID) {
+    state.pendingBuildUpdate = null;
+    return { action: 'current', buildId: BUILD_ID };
+  }
+
+  if (shouldDeferBuildReload()) {
+    const alreadyPending = state.pendingBuildUpdate === nextBuildId;
+    state.pendingBuildUpdate = nextBuildId;
+    if (!alreadyPending) {
+      toast('Nueva versión disponible. Se actualizará automáticamente al finalizar tu reserva.', 'info');
+      render({ silent: true });
+    }
+    return { action: 'deferred', buildId: nextBuildId };
+  }
+
+  const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : window?.sessionStorage;
+  try {
+    if (ss && ss.getItem(BUILD_RELOAD_GUARD_KEY) === nextBuildId) {
+      state.pendingBuildUpdate = nextBuildId;
+      return { action: 'skipped_loop', buildId: nextBuildId };
+    }
+  } catch {
+    // Ignorar si sessionStorage falla
+  }
+
+  // Preservar preferencias de UI (incluyendo viewTz) sin tocar credenciales de sesión (auth)
+  saveUiPrefs();
+  try {
+    localStorage.setItem(BUILD_ID_STORAGE_KEY, nextBuildId);
+  } catch {
+    // Ignorar
+  }
+  try {
+    ss?.setItem(BUILD_RELOAD_GUARD_KEY, nextBuildId);
+  } catch {
+    // Ignorar
+  }
+
+  state.pendingBuildUpdate = null;
+  if (typeof window?.location?.reload === 'function') {
+    window.location.reload();
+  } else if (typeof window?.location?.replace === 'function' && window.location.href) {
+    window.location.replace(window.location.href);
+  }
+  return { action: 'reloaded', buildId: nextBuildId };
+}
+
+let _buildCheckInFlight = null;
+async function checkForBuildUpdate() {
+  state.isOnline = checkNavigatorOnline();
+  if (!state.isOnline) return { action: 'offline', buildId: BUILD_ID };
+  if (_buildCheckInFlight) return _buildCheckInFlight;
+  _buildCheckInFlight = (async () => {
+    try {
+      const remoteBuildId = await fetchRemoteBuildId();
+      if (!remoteBuildId || remoteBuildId === BUILD_ID) {
+        state.pendingBuildUpdate = null;
+        return { action: 'current', buildId: BUILD_ID };
+      }
+      return performSafeReloadForBuild(remoteBuildId);
+    } finally {
+      _buildCheckInFlight = null;
+    }
+  })();
+  return _buildCheckInFlight;
+}
+
+function applyPendingBuildUpdateIfSafe() {
+  if (!state.pendingBuildUpdate) return { action: 'none', buildId: BUILD_ID };
+  if (shouldDeferBuildReload()) return { action: 'deferred', buildId: state.pendingBuildUpdate };
+  return performSafeReloadForBuild(state.pendingBuildUpdate);
+}
+
 async function persistCandidateRules(candidateRules, successMsg, rerender = true) {
   if (state.busy) return false;
+  if (!requireOnlineForAction('guardar la configuración')) return false;
   const normalized = cloneRules(candidateRules);
   const todayArg = parts(new Date(), ARG_TZ).date;
   normalized.blocked = purgePastBlockedDates(normalized.blocked, todayArg, MAX_BLOCKED_DATES);
@@ -344,13 +565,13 @@ function prepareWhatsAppWindow() {
     const win = window.open('', '_blank');
     if (!win) return null;
     try {
-      win.document.title = 'Abriendo WhatsApp · Lic. Flavia';
+      win.document.title = 'Abriendo WhatsApp · Flavia Intorre';
       if (win.document?.body) {
         win.document.body.innerHTML =
           '<div style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#FAF7FC;color:#2E1A47;text-align:center;padding:24px;">' +
           '<div style="max-width:340px;">' +
           '<p style="font-size:16px;font-weight:600;margin:0 0 8px;">Confirmando tu turno...</p>' +
-          '<p style="font-size:13px;line-height:1.5;color:#6E5A82;margin:0;">En un instante se abrirá WhatsApp con tu recordatorio listo para enviar a la Lic. Flavia.</p>' +
+          '<p style="font-size:13px;line-height:1.5;color:#6E5A82;margin:0;">En un instante se abrirá WhatsApp con tu recordatorio listo para enviar a Flavia Intorre.</p>' +
           '</div></div>';
       }
     } catch {
@@ -425,11 +646,11 @@ function openWhatsAppReminderModal(a, { blockedAutoOpen = false } = {}) {
   const seriesCount = getSeriesActiveCount(a);
   const subtitle = a.modality === 'fija' && seriesCount > 1
     ? (blockedAutoOpen
-      ? `Tu serie fija (${seriesCount} encuentros · ${a.recurrence}) quedó confirmada. Tu navegador bloqueó la apertura automática de WhatsApp; toca el botón para enviar el aviso a la Lic. Flavia.`
-      : `Tu serie fija (${seriesCount} encuentros · ${a.recurrence}) quedó confirmada. Envía este aviso por WhatsApp a la Lic. Flavia.`)
+      ? `Tu serie fija (${seriesCount} encuentros · ${a.recurrence}) quedó confirmada. Tu navegador bloqueó la apertura automática de WhatsApp; toca el botón para enviar el aviso a Flavia Intorre.`
+      : `Tu serie fija (${seriesCount} encuentros · ${a.recurrence}) quedó confirmada. Envía este aviso por WhatsApp a Flavia Intorre.`)
     : (blockedAutoOpen
-      ? 'Tu turno quedó confirmado. Tu navegador bloqueó la apertura automática de WhatsApp; toca el botón para enviar el aviso a la Lic. Flavia.'
-      : 'Tu turno quedó confirmado. Envía este aviso por WhatsApp a la Lic. Flavia.');
+      ? 'Tu turno quedó confirmado. Tu navegador bloqueó la apertura automática de WhatsApp; toca el botón para enviar el aviso a Flavia Intorre.'
+      : 'Tu turno quedó confirmado. Envía este aviso por WhatsApp a Flavia Intorre.');
 
   openModal(`
     <div class="p-6">
@@ -545,6 +766,7 @@ const openModal = (h, modalMeta = null) => {
   document.body.style.overflow = 'hidden';
 };
 const closeModal = () => {
+  const prevType = _activeModal.type;
   _activeModal = { type: null, id: null };
   const m = document.getElementById('modal');
   m.hidden = true;
@@ -554,6 +776,9 @@ const closeModal = () => {
   if (_pendingRulesImpact) {
     _pendingRulesImpact = null;
     render({ silent: true });
+  }
+  if (prevType && state.pendingBuildUpdate) {
+    applyPendingBuildUpdateIfSafe();
   }
 };
 document.getElementById('modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
@@ -1035,7 +1260,15 @@ async function hydrateSessionForUser(user) {
     state.students = [];
     state.appts = [];
     state.busySlots = [];
+    state.viewTz = '';
+    state.selectedDate = null;
+    state.showAllDates = false;
+    state.calendarMonth = null;
     state.bookingSlot = null;
+    state.bookingIdempotencyKey = null;
+    state.bookingMod = 'suelta';
+    state.bookingNote = '';
+    state.uncertainBooking = null;
     state.receipt = null;
     state.loading = false;
     invalidateSlotsCache();
@@ -1162,6 +1395,7 @@ let _registering = false;
 async function handleLogin(e) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('iniciar sesión')) return;
   try {
     const rawDni = document.getElementById('log-dni').value.trim();
     const dni = normalizeDni(rawDni);
@@ -1192,6 +1426,7 @@ async function handleLogin(e) {
 async function handleAdminLogin(e) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('iniciar sesión')) return;
   let usedDni = false;
   try {
     const rawIdentifier = document.getElementById('adm-email').value.trim();
@@ -1313,6 +1548,7 @@ async function handleForgotPassword(e) {
 async function handleRegister(e) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('crear tu usuario')) return;
   try {
     const rawDni = document.getElementById('reg-dni').value.trim();
     const dni = normalizeDni(rawDni);
@@ -1354,8 +1590,10 @@ async function handleRegister(e) {
     state.viewTz = residenceTz;
     state.selectedDate = null;
     state.bookingSlot = null;
+    state.bookingIdempotencyKey = null;
     state.bookingMod = 'suelta';
     state.bookingNote = '';
+    state.uncertainBooking = null;
     state.receipt = null;
     state.regDraft = null;
     state.loginDni = '';
@@ -1425,6 +1663,8 @@ function changeAgendaCountry(tz) {
   state.selectedDate = null;
   state.calendarMonth = null;
   state.bookingSlot = null;
+  state.bookingIdempotencyKey = null;
+  state.uncertainBooking = null;
   saveUiPrefs();
   render();
   toast(`Horarios adaptados a ${countryMeta(tz).name}`, 'info');
@@ -1432,12 +1672,17 @@ function changeAgendaCountry(tz) {
 function selectBookingMod(mod) {
   const noteEl = document.getElementById('f-note');
   if (noteEl) state.bookingNote = noteEl.value;
+  if (state.bookingMod !== mod) {
+    state.bookingIdempotencyKey = createIdempotencyKey('bk');
+    state.uncertainBooking = null;
+  }
   state.bookingMod = mod;
   render();
 }
 async function saveStudentProfile(e) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('guardar los cambios del perfil')) return;
   const st = currentStudent();
   if (!st) { toast('No se pudo cargar tu perfil. Vuelve a iniciar sesión.', 'error'); return; }
   const email = document.getElementById('prof-email').value.trim().toLowerCase();
@@ -1466,26 +1711,82 @@ async function saveStudentProfile(e) {
   }
 }
 
+async function reconcileUncertainBooking() {
+  const pending = state.uncertainBooking;
+  if (!pending || state.busy) return { status: 'noop' };
+  if (!requireOnlineForAction('verificar el estado del turno')) {
+    return { status: 'offline' };
+  }
+  state.busy = true;
+  render({ silent: true });
+  try {
+    const fb = await getBackend();
+    const verified = await fb.verifyAppointmentsOnServer(pending.apptIds);
+    if (verified.confirmed.length > 0) {
+      upsertLocalAppointments(verified.confirmed);
+      upsertLocalBusySlots(
+        verified.confirmed.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: a.studentId }))
+      );
+      invalidateSlotsCache();
+      const st = state.students.find(s => s.id === pending.studentId) || currentStudent();
+      if (st) st.processStatus = 'Activo';
+      if (state.session?.role === 'student') {
+        state.receipt = verified.confirmed[0];
+      }
+      state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
+      state.bookingMod = 'suelta';
+      state.bookingNote = '';
+      state.uncertainBooking = null;
+      toast(
+        verified.confirmed.length > 1
+          ? `Verificamos con el servidor: tu serie fija (${verified.confirmed.length} encuentros) quedó confirmada.`
+          : 'Verificamos con el servidor: tu turno quedó confirmado.',
+        'success'
+      );
+      return { status: 'confirmed', appts: verified.confirmed };
+    }
+    state.uncertainBooking = null;
+    toast('Verificamos con el servidor: la reserva no se había guardado. Ya podés confirmar nuevamente.', 'info');
+    return { status: 'not_found', appts: [] };
+  } catch (err) {
+    toast(formatBackendError(err, 'Todavía no pudimos verificar el estado con el servidor. Intenta nuevamente.'), 'error');
+    return { status: 'uncertain' };
+  } finally {
+    state.busy = false;
+    render({ silent: true });
+  }
+}
+
 async function confirmStudentBooking(e) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('confirmar el turno')) return;
   let confirmedAppt = null;
   let waWindow = null;
+  let attemptedAppts = [];
+  let attemptedMod = 'suelta';
+  let attemptedKey = null;
+  let fb = null;
+  let st = null;
   try {
-    const st = currentStudent();
+    st = currentStudent();
     if (!st || !state.bookingSlot || !state.rulesLoadedFromDb) {
       toast('No se pudo procesar la reserva. Selecciona el horario nuevamente.', 'error');
       state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
       render({ silent: true });
       return;
     }
     if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, state.busySlots)) {
       toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
       state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
       render({ silent: true });
       return;
     }
     const modSel = state.rules.allowStudentFixed ? (state.bookingMod || 'suelta') : 'suelta';
+    attemptedMod = modSel;
     if (modSel !== 'suelta') {
       const localValid = buildSeriesOccurrences(
         state.bookingSlot.start,
@@ -1499,15 +1800,17 @@ async function confirmStudentBooking(e) {
       }
     }
     const note = document.getElementById('f-note').value.trim();
+    attemptedKey = ensureBookingIdempotencyKey();
 
     // Pre-abrir pestaña dentro del gesto de usuario solo si hay WhatsApp configurado en la BD
     waWindow = getWhatsAppNumber() ? prepareWhatsAppWindow() : null;
 
     state.busy = true;
+    state.uncertainBooking = null;
     render({ silent: true });
 
-    const fb = await getBackend();
-    // Verificación fresca de disponibilidad para evitar doble reserva concurrente
+    fb = await getBackend();
+    // Verificación fresca de disponibilidad en el servidor (online-only) para evitar doble reserva concurrente
     const freshSlots = await fb.fetchActiveBusySlots();
     state.busySlots = freshSlots;
     invalidateSlotsCache();
@@ -1515,17 +1818,18 @@ async function confirmStudentBooking(e) {
     if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, freshSlots)) {
       toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
       state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
       return;
     }
 
-    const nowTs = Date.now();
+    const bookingTz = state.viewTz || st.residenceTz || ARG_TZ;
     if (modSel === 'suelta') {
       const appt = {
-        id: `t_${nowTs}_${st.id.slice(0, 6)}`,
+        id: `t_${attemptedKey}_${st.id.slice(0, 6)}`,
         studentId: st.id,
         start: state.bookingSlot.start,
         end: state.bookingSlot.end,
-        tz: state.viewTz,
+        tz: bookingTz,
         status: 'Confirmado',
         modality: 'suelta',
         recurrence: null,
@@ -1533,7 +1837,8 @@ async function confirmStudentBooking(e) {
         isLastSession: false,
         note
       };
-      await fb.createAppointmentsBatch([appt], st.id, 'Activo');
+      attemptedAppts = [appt];
+      await fb.createAppointmentsBatch([appt], st.id, 'Activo', { idempotencyKey: attemptedKey });
       upsertLocalAppointments([appt]);
       upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: st.id }]);
       invalidateSlotsCache();
@@ -1541,8 +1846,10 @@ async function confirmStudentBooking(e) {
       state.receipt = appt;
       confirmedAppt = appt;
       state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
       state.bookingMod = 'suelta';
       state.bookingNote = '';
+      state.uncertainBooking = null;
       toast('Turno guardado y confirmado correctamente', 'success');
     } else {
       const occs = buildSeriesOccurrences(state.bookingSlot.start, modSel, state.rules.defaultFixedCount, freshSlots);
@@ -1551,13 +1858,13 @@ async function confirmStudentBooking(e) {
         toast('No hay disponibilidad para generar la serie fija', 'error');
         return;
       }
-      const serId = `ser_${nowTs}_${st.id.slice(0, 6)}`;
+      const serId = `ser_${attemptedKey}_${st.id.slice(0, 6)}`.slice(0, 64);
       const created = valid.map((o, idx) => ({
-        id: `t_${nowTs}_${idx}_${st.id.slice(0, 6)}`,
+        id: `t_${attemptedKey}_${idx}_${st.id.slice(0, 6)}`,
         studentId: st.id,
         start: o.start,
         end: o.end,
-        tz: state.viewTz,
+        tz: bookingTz,
         status: 'Confirmado',
         modality: 'fija',
         recurrence: modSel,
@@ -1565,7 +1872,8 @@ async function confirmStudentBooking(e) {
         isLastSession: false,
         note
       }));
-      await fb.createAppointmentsBatch(created, st.id, 'Activo');
+      attemptedAppts = created;
+      await fb.createAppointmentsBatch(created, st.id, 'Activo', { idempotencyKey: attemptedKey });
       upsertLocalAppointments(created);
       upsertLocalBusySlots(
         created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: st.id }))
@@ -1575,12 +1883,60 @@ async function confirmStudentBooking(e) {
       state.receipt = created[0];
       confirmedAppt = created[0];
       state.bookingSlot = null;
+      state.bookingIdempotencyKey = null;
       state.bookingMod = 'suelta';
       state.bookingNote = '';
+      state.uncertainBooking = null;
       toast(`Serie fija guardada y confirmada (${created.length} encuentros)`, 'success');
     }
   } catch (err) {
-    toast(formatBackendError(err, 'Ocurrió un error al confirmar el turno. Intenta nuevamente.'), 'error');
+    // Si la escritura quedó en estado incierto (timeout / corte de red), re-consultar directamente al servidor
+    if (attemptedAppts.length > 0 && fb?.verifyAppointmentsOnServer && fb?.isUncertainNetworkError?.(err)) {
+      const apptIds = attemptedAppts.map(a => a.id);
+      try {
+        const verified = await fb.verifyAppointmentsOnServer(apptIds);
+        if (verified.confirmed.length > 0) {
+          upsertLocalAppointments(verified.confirmed);
+          upsertLocalBusySlots(
+            verified.confirmed.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: a.studentId }))
+          );
+          invalidateSlotsCache();
+          if (st) st.processStatus = 'Activo';
+          state.receipt = verified.confirmed[0];
+          confirmedAppt = verified.confirmed[0];
+          state.bookingSlot = null;
+          state.bookingIdempotencyKey = null;
+          state.bookingMod = 'suelta';
+          state.bookingNote = '';
+          state.uncertainBooking = null;
+          toast(
+            verified.confirmed.length > 1
+              ? `Serie fija confirmada tras verificar con el servidor (${verified.confirmed.length} encuentros)`
+              : 'Turno confirmado tras verificar con el servidor',
+            'success'
+          );
+        } else {
+          state.uncertainBooking = null;
+          toast(formatBackendError(err, 'Sin conexión: no se guardó el turno. Verifica tu red e intenta nuevamente.'), 'error');
+        }
+      } catch {
+        // El servidor sigue inaccesible: no confirmar, no encolar offline, registrar estado incierto para re-consulta al reconectar
+        state.uncertainBooking = {
+          idempotencyKey: attemptedKey,
+          apptIds,
+          studentId: st?.id || null,
+          slot: state.bookingSlot ? { ...state.bookingSlot } : null,
+          modality: attemptedMod,
+          createdAt: Date.now()
+        };
+        toast(
+          'Sin conexión al confirmar: no pudimos verificar si el turno se guardó. Al recuperar red verificaremos automáticamente antes de reintentar.',
+          'error'
+        );
+      }
+    } else {
+      toast(formatBackendError(err, 'Ocurrió un error al confirmar el turno. Intenta nuevamente.'), 'error');
+    }
   } finally {
     state.busy = false;
     render({ silent: true });
@@ -1637,7 +1993,7 @@ function openCancelFlow(id, by) {
 
       <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-6">
         <button type="button" onclick="closeModal()" class="btn-ghost w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium">Volver</button>
-        <button type="submit" class="w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl bg-[#B24C4C] hover:bg-[#993E3E] text-white text-xs font-medium transition">Confirmar cancelación</button>
+        <button type="submit" ${!state.isOnline ? 'disabled' : ''} class="w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl bg-[#B24C4C] hover:bg-[#993E3E] text-white text-xs font-medium transition disabled:opacity-60">Confirmar cancelación</button>
       </div>
     </form>`, { type: 'cancelFlow', id });
 }
@@ -1664,6 +2020,7 @@ function updateCancelAltaHint() {
 async function applyCancelFlow(e, id, by) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('cancelar el turno')) return;
   const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
   if (!a || !st) { toast('No se encontró el turno a cancelar', 'error'); closeModal(); return; }
   const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
@@ -1762,6 +2119,9 @@ function renderCambiarTurno() {
       : `<strong class="text-[#2E1A47] font-medium">Sesión suelta:</strong> encuentro único de ${state.rules.duration} minutos.`}
       </div>
 
+      ${dates.length === 0 ? `
+        <p class="text-sm text-muted py-6 text-center">No hay otros horarios disponibles por el momento.</p>
+      ` : `
       <div class="relative flex items-center gap-1.5 sm:gap-2 py-3.5">
         <button type="button" data-strip-prev="reschedule-date-strip" onclick="scrollDateStrip('reschedule-date-strip', -1)" aria-label="Ver días anteriores"
           class="flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
@@ -1784,13 +2144,14 @@ function renderCambiarTurno() {
         ${daySlots.map(s => {
         const admBadge = formatDayOffsetBadge(s.cliVsArgDiff);
         const stuBadge = formatDayOffsetBadge(s.argVsCliDiff);
+        const showSub = isAdm ? tz !== ARG_TZ : tz !== ARG_TZ;
         return `
           <button onclick="confirmCambiarTurno('${s.start}','${s.end}','${tz}')" class="slot-pill min-h-[58px] p-3 rounded-xl text-center">
             <div class="text-sm font-semibold tabular text-[#2E1A47]">${isAdm ? s.argTime : s.cliTime} hs</div>
-            <div class="text-[11px] text-muted mt-0.5 tabular leading-tight">${isAdm ? `${s.cliTime} ${m.short}${admBadge ? ` (${admBadge})` : ''}` : `${s.argTime} Arg${stuBadge ? ` · ${stuBadge}` : ''}`}</div>
+            ${showSub ? `<div class="text-[11px] text-muted mt-0.5 tabular leading-tight">${isAdm ? `${s.cliTime} ${m.short}${admBadge ? ` (${admBadge})` : ''}` : `${s.argTime} Arg${stuBadge ? ` · ${stuBadge}` : ''}`}</div>` : ''}
           </button>`;
       }).join('')}
-      </div>
+      </div>`}
     </div>`, { type: 'cambiarTurno', id: rDraft.id });
   scheduleStripSync('reschedule-date-strip', { ensureActive: true });
 }
@@ -1807,6 +2168,7 @@ function confirmCambiarTurno(s, e, tz) {
 }
 async function applyCambiarTurno(s, e, tz) {
   if (state.busy) return;
+  if (!requireOnlineForAction('cambiar el horario')) return;
   state.busy = true;
   try {
     if (hasOverlap(s, e, rDraft.id, state.busySlots)) {
@@ -1844,17 +2206,28 @@ async function applyCambiarTurno(s, e, tz) {
 }
 
 // --- Modal Agendar Admin ---
-let admAg = { sUtc: null, eUtc: null, studentId: null, modality: 'suelta', count: null, isLast: false };
+let admAg = { sUtc: null, eUtc: null, studentId: null, modality: 'suelta', count: null, isLast: false, idempotencyKey: null };
 function openAdminAgendar(sUtc, eUtc) {
   if (!state.students.length) {
     toast('Todavía no hay consultantes registrados para agendar.', 'info');
     return;
   }
-  admAg = { sUtc, eUtc, studentId: state.students[0].id, modality: 'suelta', count: state.rules.defaultFixedCount || 2, isLast: false };
+  admAg = {
+    sUtc,
+    eUtc,
+    studentId: state.students[0].id,
+    modality: 'suelta',
+    count: state.rules.defaultFixedCount || 2,
+    isLast: false,
+    idempotencyKey: createIdempotencyKey('adm')
+  };
   renderAdminAgendar();
 }
 function setAdmAgField(key, val) {
   admAg[key] = val;
+  if (key === 'studentId' || key === 'modality' || key === 'count') {
+    admAg.idempotencyKey = createIdempotencyKey('adm');
+  }
   if (key !== 'isLast') renderAdminAgendar();
 }
 function renderAdminAgendar() {
@@ -1916,24 +2289,29 @@ function renderAdminAgendar() {
       </div>
       <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-6">
         <button type="button" onclick="closeModal()" class="btn-ghost w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl text-xs font-medium">Cancelar</button>
-        <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium">Confirmar</button>
+        <button type="submit" ${!state.isOnline ? 'disabled' : ''} class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium disabled:opacity-60">Confirmar</button>
       </div>
     </form>`, { type: 'adminAgendar', id: admAg.sUtc });
 }
 async function saveAdminAgendar(e) {
   e.preventDefault();
   if (_savingAdminAgendar) return;
+  if (!requireOnlineForAction('agendar la sesión')) return;
   _savingAdminAgendar = true;
+  let fb = null;
+  let p = null;
+  let attemptedAppts = [];
+  const attemptedKey = admAg.idempotencyKey || createIdempotencyKey('adm');
+  admAg.idempotencyKey = attemptedKey;
   try {
-    const p = state.students.find(x => x.id === admAg.studentId);
+    p = state.students.find(x => x.id === admAg.studentId);
     const note = document.getElementById('ag-note').value.trim();
     if (!p) { toast('Selecciona un consultante válido', 'error'); return; }
 
-    const fb = await getBackend();
+    fb = await getBackend();
     const freshSlots = await fb.fetchActiveBusySlots();
     state.busySlots = freshSlots;
     invalidateSlotsCache();
-    const nowTs = Date.now();
 
     if (admAg.modality === 'suelta') {
       if (hasOverlap(admAg.sUtc, admAg.eUtc, null, freshSlots)) {
@@ -1941,7 +2319,7 @@ async function saveAdminAgendar(e) {
         return;
       }
       const appt = {
-        id: `t_${nowTs}_${p.id.slice(0, 6)}`,
+        id: `t_${attemptedKey}_${p.id.slice(0, 6)}`,
         studentId: p.id,
         start: admAg.sUtc,
         end: admAg.eUtc,
@@ -1953,8 +2331,9 @@ async function saveAdminAgendar(e) {
         isLastSession: admAg.isLast,
         note
       };
+      attemptedAppts = [appt];
       const setAlta = admAg.isLast && !state.appts.some(x => x.studentId === p.id && isFutureActive(x) && new Date(x.start) > new Date(admAg.sUtc));
-      await fb.createAppointmentsBatch([appt], p.id, setAlta ? 'Alta' : null);
+      await fb.createAppointmentsBatch([appt], p.id, setAlta ? 'Alta' : null, { idempotencyKey: attemptedKey });
       upsertLocalAppointments([appt]);
       upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: p.id }]);
       invalidateSlotsCache();
@@ -1969,9 +2348,9 @@ async function saveAdminAgendar(e) {
     } else {
       const occs = buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count, freshSlots).filter(o => !o.conflict && !o.blocked);
       if (occs.length === 0) { toast('No hubo fechas libres para generar la serie fija', 'error'); return; }
-      const serId = `ser_${nowTs}_${p.id.slice(0, 6)}`;
+      const serId = `ser_${attemptedKey}_${p.id.slice(0, 6)}`.slice(0, 64);
       const created = occs.map((o, i) => ({
-        id: `t_${nowTs}_${i}_${p.id.slice(0, 6)}`,
+        id: `t_${attemptedKey}_${i}_${p.id.slice(0, 6)}`,
         studentId: p.id,
         start: o.start,
         end: o.end,
@@ -1983,7 +2362,8 @@ async function saveAdminAgendar(e) {
         isLastSession: false,
         note
       }));
-      await fb.createAppointmentsBatch(created, p.id, 'Activo');
+      attemptedAppts = created;
+      await fb.createAppointmentsBatch(created, p.id, 'Activo', { idempotencyKey: attemptedKey });
       upsertLocalAppointments(created);
       upsertLocalBusySlots(
         created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: p.id }))
@@ -1997,6 +2377,34 @@ async function saveAdminAgendar(e) {
       toast(`Serie fija (${created.length} sesiones) guardada y confirmada con ${fullName(p)}`, 'success');
     }
   } catch (err) {
+    if (attemptedAppts.length > 0 && fb?.verifyAppointmentsOnServer && fb?.isUncertainNetworkError?.(err)) {
+      const apptIds = attemptedAppts.map(a => a.id);
+      try {
+        const verified = await fb.verifyAppointmentsOnServer(apptIds);
+        if (verified.confirmed.length > 0) {
+          upsertLocalAppointments(verified.confirmed);
+          upsertLocalBusySlots(
+            verified.confirmed.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: a.studentId }))
+          );
+          invalidateSlotsCache();
+          closeModal();
+          render({ silent: true });
+          toast(`Sesión confirmada tras verificar con el servidor (${fullName(p)})`, 'success');
+          return;
+        }
+      } catch {
+        state.uncertainBooking = {
+          idempotencyKey: attemptedKey,
+          apptIds,
+          studentId: p?.id || null,
+          slot: { start: admAg.sUtc, end: admAg.eUtc },
+          modality: admAg.modality,
+          createdAt: Date.now()
+        };
+        toast('Sin conexión al agendar: verificaremos con el servidor al recuperar red.', 'error');
+        return;
+      }
+    }
     toast(formatBackendError(err, 'No se pudo agendar la sesión. Intenta nuevamente.'), 'error');
   } finally {
     _savingAdminAgendar = false;
@@ -2091,7 +2499,7 @@ function openRulesImpactModal({ impact, changeTitle }) {
                 ${escHtml(item.studentName)} <span class="text-muted font-normal">· ${escHtml(item.countryShort)}</span>
               </div>
               <div class="text-[11px] text-muted tabular mt-0.5">
-                ${fmtDate(item.argDate, ARG_TZ)} · ${item.argStart} hs Arg${item.tz !== ARG_TZ ? ` (${item.cliTime} hs ${escHtml(item.countryShort)})` : ''}
+                ${fmtDate(item.argDate, ARG_TZ)} · ${item.argStart} hs Arg${item.tz !== ARG_TZ ? ` (${item.cliTime} hs ${escHtml(item.countryShort)}${item.cliDate !== item.argDate ? ` ${formatDayOffsetBadge(calendarDayDiff(item.argDate, item.cliDate))}` : ''})` : ''}
               </div>
             </div>
             <div class="flex flex-col items-end gap-1 shrink-0">
@@ -2473,9 +2881,10 @@ function openFicha(id) {
               ${upcoming.slice(0, 6).map(a => {
         const pA = parts(a.start, ARG_TZ);
         const pC = parts(a.start, p.residenceTz);
+        const dayBadge = p.residenceTz !== ARG_TZ ? formatDayOffsetBadge(calendarDayDiff(pA.date, pC.date)) : '';
         return `<div class="flex items-center justify-between gap-2 py-1 border-b border-hairline last:border-b-0 tabular">
                   <span class="text-[#2E1A47] font-medium">${fmtDate(pA.date, ARG_TZ)} · ${pA.time} Arg</span>
-                  <span class="text-muted text-[11px]">${p.residenceTz !== ARG_TZ ? `${pC.time} ${m.short}` : (a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta')}</span>
+                  <span class="text-muted text-[11px]">${p.residenceTz !== ARG_TZ ? `${pC.time} ${m.short}${dayBadge ? ` (${dayBadge})` : ''}` : (a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta')}</span>
                 </div>`;
       }).join('')}
             </div>`}
@@ -2507,6 +2916,7 @@ function openFicha(id) {
 }
 async function saveAdminNotes(id) {
   if (state.busy) return;
+  if (!requireOnlineForAction('guardar las notas')) return;
   const p = state.students.find(x => x.id === id);
   if (!p) { toast('No se encontró la ficha del consultante', 'error'); return; }
   const notes = document.getElementById('ficha-notes').value;
@@ -2529,6 +2939,7 @@ async function saveAdminNotes(id) {
 async function saveAdminStudentData(e, id) {
   e.preventDefault();
   if (state.busy) return;
+  if (!requireOnlineForAction('actualizar los datos')) return;
   if (state.session?.role !== 'admin') { toast('No tienes permisos para realizar esta acción', 'error'); return; }
   const p = state.students.find(x => x.id === id);
   if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
@@ -2566,6 +2977,7 @@ function toggleAltaAlumno(id) {
       : `¿Confirmas reactivar el proceso de ${fullName(p)}?`,
     confirmLabel: goingAlta ? 'Confirmar alta' : 'Reactivar',
     onConfirm: async () => {
+      if (!requireOnlineForAction('cambiar el estado del proceso')) return;
       const nextStatus = goingAlta ? 'Alta' : 'Activo';
       const rawSt = _adminRawStudents.find(x => x.id === id);
 
@@ -2634,7 +3046,7 @@ function scrollDateStrip(stripId, dir) {
   setTimeout(() => syncDateStripArrows(stripId), 260);
 }
 
-function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, selectedDate, todayStr, tz }) {
+function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, myBookedDates = new Set(), selectedDate, todayStr, tz }) {
   const [year, month] = monthKey.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const firstDowUtc = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -2652,21 +3064,30 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, selected
     const count = byDate[dateStr]?.length || 0;
     const isSelected = dateStr === selectedDate;
     const isToday = dateStr === todayStr;
+    const hasMyAppt = myBookedDates.has(dateStr);
 
     if (count > 0) {
       monthAvailDays += 1;
-      const title = `${fmtDate(dateStr, tz, true)} · ${count} ${count === 1 ? 'horario disponible' : 'horarios disponibles'}`;
+      const title = `${fmtDate(dateStr, tz, true)} · ${count} ${count === 1 ? 'horario disponible' : 'horarios disponibles'}${hasMyAppt ? ' · Tienes un turno reservado' : ''}`;
       cells.push(`
-        <button type="button" onclick="selectCalendarDate('${dateStr}')" title="${escHtml(title)}" aria-label="${escHtml(title)}" aria-pressed="${isSelected ? 'true' : 'false'}"
+        <button type="button" data-calendar-date="${dateStr}" data-available="true" ${hasMyAppt ? 'data-has-my-appt="true"' : ''} onclick="selectCalendarDate('${dateStr}')" title="${escHtml(title)}" aria-label="${escHtml(title)}" aria-pressed="${isSelected ? 'true' : 'false'}"
           class="min-h-[42px] sm:min-h-[46px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.96] ${isSelected
           ? 'btn-primary border-transparent shadow-[0_6px_14px_-8px_rgba(109,59,158,0.65)]'
           : `bg-white border-[#E6D9F0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47] ${isToday ? 'ring-1 ring-[#D46250]/70' : ''}`}">
           <span class="text-xs sm:text-[13px] font-semibold tabular leading-none">${day}</span>
-          <span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white/90' : 'bg-[#7D4EB0]'}"></span>
+          ${hasMyAppt ? `<span data-my-appt-dot="true" class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white/95' : 'bg-[#D46250]'}"></span>` : ''}
         </button>`);
+    } else if (hasMyAppt) {
+      const title = `${fmtDate(dateStr, tz, true)} · Tienes un turno reservado`;
+      cells.push(`
+        <div data-calendar-date="${dateStr}" data-available="false" data-has-my-appt="true" aria-disabled="true" title="${escHtml(title)}"
+          class="min-h-[42px] sm:min-h-[46px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-xs tabular select-none ${isToday ? 'text-[#5B2E87] font-semibold ring-1 ring-[#E6D9F0]' : 'text-[#8E7B9F] font-medium'}">
+          <span class="leading-none">${day}</span>
+          <span data-my-appt-dot="true" class="w-1.5 h-1.5 rounded-full bg-[#D46250]"></span>
+        </div>`);
     } else {
       cells.push(`
-        <div aria-disabled="true" class="min-h-[42px] sm:min-h-[46px] rounded-xl flex flex-col items-center justify-center text-xs tabular select-none ${isToday ? 'text-[#A08EB0] font-medium ring-1 ring-[#E6D9F0]' : 'text-[#C6BAD1]'}">
+        <div data-calendar-date="${dateStr}" data-available="false" aria-disabled="true" class="min-h-[42px] sm:min-h-[46px] rounded-xl flex flex-col items-center justify-center text-xs tabular select-none ${isToday ? 'text-[#A08EB0] font-medium ring-1 ring-[#E6D9F0]' : 'text-[#C6BAD1]'}">
           ${day}
         </div>`);
     }
@@ -2693,10 +3114,11 @@ function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, selected
         ${cells.join('')}
       </div>
 
-      <div class="mt-3 pt-2.5 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-        <div class="flex items-center gap-3">
-          <span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-[#7D4EB0]"></span>Disponible</span>
-          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#6D3B9E]"></span>Seleccionado</span>
+      <div data-calendar-legend="true" class="mt-3 pt-2.5 border-t border-hairline flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[4px] bg-white border border-[#D7C4E7]"></span>Disponible</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[4px] bg-[#6D3B9E]"></span>Seleccionado</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-[#D46250]"></span>Tu turno</span>
         </div>
         <span>Toca un día para abrir sus horarios</span>
       </div>
@@ -2754,14 +3176,18 @@ function toggleMobileAuthPanel() {
 function setStudentTab(tab) {
   state.studentTab = tab;
   state.bookingSlot = null;
+  state.bookingIdempotencyKey = null;
+  state.uncertainBooking = null;
   state.receipt = null;
   saveUiPrefs();
+  if (state.pendingBuildUpdate && applyPendingBuildUpdateIfSafe().action === 'reloaded') return;
   render();
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
 }
 function setAdminTab(tab) {
   state.adminTab = tab;
   saveUiPrefs();
+  if (state.pendingBuildUpdate && applyPendingBuildUpdateIfSafe().action === 'reloaded') return;
   render();
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
 }
@@ -2790,9 +3216,26 @@ function selectCalendarDate(d) {
   _scrollToSlotsAfterRender = true;
   render({ silent: true });
 }
-function selectBookingSlot(start, end) { state.bookingSlot = { start, end }; state.bookingMod = 'suelta'; state.bookingNote = ''; render(); }
-function clearBookingSlot() { state.bookingSlot = null; render(); }
-function clearReceipt() { state.receipt = null; render(); }
+function selectBookingSlot(start, end) {
+  state.bookingSlot = { start, end };
+  state.bookingIdempotencyKey = createIdempotencyKey('bk');
+  state.bookingMod = 'suelta';
+  state.bookingNote = '';
+  state.uncertainBooking = null;
+  render();
+}
+function clearBookingSlot() {
+  state.bookingSlot = null;
+  state.bookingIdempotencyKey = null;
+  state.uncertainBooking = null;
+  if (state.pendingBuildUpdate && applyPendingBuildUpdateIfSafe().action === 'reloaded') return;
+  render();
+}
+function clearReceipt() {
+  state.receipt = null;
+  if (state.pendingBuildUpdate && applyPendingBuildUpdateIfSafe().action === 'reloaded') return;
+  render();
+}
 function setAdminDay(d) { state.adminDay = d; saveUiPrefs(); render(); }
 function shiftAdminDay(delta) { state.adminDay = addDays(state.adminDay, delta, ARG_TZ); saveUiPrefs(); render(); }
 function goToTodayAdmin() { state.adminDay = parts(new Date(), ARG_TZ).date; saveUiPrefs(); render(); }
@@ -2934,7 +3377,7 @@ function render(options = {}) {
             <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="80" height="80" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-contain mx-auto drop-shadow-[0_2px_8px_rgba(46,26,71,0.06)]" />
             <h2 class="serif text-2xl text-[#2E1A47] mt-4">Cuenta sin ficha asignada</h2>
             <p class="text-xs text-secondary mt-2 leading-relaxed">
-              Iniciaste sesión con ${label}, pero esta cuenta aún no tiene un perfil asignado. Contacta a la Lic. Flavia si necesitas asistencia.
+              Iniciaste sesión con ${label}, pero esta cuenta aún no tiene un perfil asignado. Contacta a Flavia Intorre si necesitas asistencia.
             </p>
             <button onclick="logout()" class="btn-primary w-full min-h-[44px] py-2.5 rounded-xl text-xs font-medium mt-5">Cerrar sesión</button>
           </div>
@@ -2967,7 +3410,7 @@ function render(options = {}) {
           </div>
         </div>
       </header>
-      <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-9${viewAnimClass()}">${state.session.role === 'student' ? getStudentHTML() : getAdminHTML()}</main>
+      <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-9${viewAnimClass()}">${!state.isOnline ? '<div id="offline-banner" role="alert" class="mb-4 px-4 py-3 rounded-2xl bg-[#FFF3F0] border border-[#F2CAC2] text-[#8F3A2B] text-xs font-medium flex items-center justify-between gap-3"><span>Sin conexión a internet. Las reservas y cambios están bloqueados hasta recuperar la red.</span></div>' : ''}${state.uncertainBooking ? '<div id="uncertain-booking-banner" role="status" class="mb-4 px-4 py-3 rounded-2xl tint-clay border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"><span>Se cortó la conexión durante tu reserva. Verifica el estado antes de volver a reservar para evitar duplicados.</span><button type="button" onclick="reconcileUncertainBooking()" class="btn-ghost bg-white min-h-[34px] px-3 py-1 rounded-xl text-xs font-medium shrink-0">Verificar estado</button></div>' : ''}${state.session.role === 'student' ? getStudentHTML() : getAdminHTML()}</main>
       ${getMobileBottomNavHTML()}`;
 
     const ensureActive = _ensureActiveChipVisible;
@@ -3034,10 +3477,10 @@ function renderLanding() {
         <div class="grid grid-cols-2 gap-3.5 sm:gap-5">
           <figure class="group">
             <div class="aspect-[4/5] rounded-2xl overflow-hidden bg-[#F4EEF9] border border-hairline">
-              <img src="/images/flavia-1.jpg" width="900" height="1192" decoding="async" fetchpriority="high" alt="Lic. Flavia Intorre en consulta online" class="w-full h-full object-cover object-[50%_60%] transition duration-700 group-hover:scale-[1.02]" />
+              <img src="/images/flavia-1.jpg" width="900" height="1192" decoding="async" fetchpriority="high" alt="Flavia Intorre en sesión online" class="w-full h-full object-cover object-[50%_60%] transition duration-700 group-hover:scale-[1.02]" />
             </div>
             <figcaption class="mt-2.5 px-0.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5">
-              <span class="text-xs font-medium text-[#2E1A47]">Lic. Flavia Intorre</span>
+              <span class="text-xs font-medium text-[#2E1A47]">Flavia Intorre</span>
               <span class="text-[11px] text-muted">Consejería familiar online</span>
             </figcaption>
           </figure>
@@ -3086,7 +3529,7 @@ function renderLanding() {
               <span class="w-8 h-8 rounded-full bg-[#F7F1FC] border border-[#DFCCE8] text-[#6D3B9E] flex items-center justify-center shrink-0">${ICON.navUser}</span>
               <div class="min-w-0">
                 <div class="text-xs font-semibold text-[#2E1A47] leading-tight truncate">Acceso online</div>
-                <div class="text-[11px] text-muted leading-tight truncate">Lic. Flavia Intorre</div>
+                <div class="text-[11px] text-muted leading-tight truncate">Flavia Intorre</div>
               </div>
             </div>
             <button type="button" onclick="closeMobileAuthPanel()" aria-label="Cerrar panel de ingreso"
@@ -3102,7 +3545,7 @@ function renderLanding() {
             <form onsubmit="handleForgotPassword(event)" class="mt-5 space-y-4">
               <div>
                 <label for="adm-recovery-email" class="block text-xs font-medium text-secondary mb-1.5">Mail de recuperación</label>
-                <input id="adm-recovery-email" type="email" autocomplete="email" required value="${escHtml(state.adminRecoveryEmail || '')}" oninput="setAdminRecoveryEmail(this.value)" placeholder="flavia@email.com" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
+                <input id="adm-recovery-email" type="email" autocomplete="email" required value="${escHtml(state.adminRecoveryEmail || '')}" oninput="setAdminRecoveryEmail(this.value)" placeholder="contacto@consejeriafamiliar.online" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
                 ${ADMIN_EMAIL ? '<p class="text-[11px] text-muted mt-1.5 leading-relaxed">Viene preestablecido el correo configurado, pero podés editarlo si querés usar otro.</p>' : ''}
               </div>
               <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Enviando enlace...' : 'Enviar enlace por mail'}</button>
@@ -3112,11 +3555,11 @@ function renderLanding() {
               ${ICON.arrowLeft}<span>Volver al ingreso con DNI</span>
             </button>
             <h2 class="serif text-2xl text-[#2E1A47]">Acceso administración</h2>
-            <p class="text-xs text-muted mt-1">Panel exclusivo para la Lic. Flavia.</p>
+            <p class="text-xs text-muted mt-1">Panel exclusivo para Flavia Intorre.</p>
             <form onsubmit="handleAdminLogin(event)" class="mt-5 space-y-4">
               <div>
                 <label for="adm-email" class="block text-xs font-medium text-secondary mb-1.5">${ADMIN_DNI ? 'DNI o Mail' : 'Mail'}</label>
-                <input id="adm-email" type="${ADMIN_DNI ? 'text' : 'email'}" autocomplete="username" required value="${escHtml(state.adminEmail || '')}" placeholder="${ADMIN_DNI ? 'Ej. 23939605' : 'flavia@email.com'}" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
+                <input id="adm-email" type="${ADMIN_DNI ? 'text' : 'email'}" autocomplete="username" required value="${escHtml(state.adminEmail || '')}" placeholder="${ADMIN_DNI ? 'Ej. 23939605' : 'contacto@consejeriafamiliar.online'}" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1.5">
@@ -3200,6 +3643,7 @@ function getStudentHTML() {
 
   const allMy = state.appts.filter(a => a.studentId === st.id).sort((a, b) => new Date(a.start) - new Date(b.start));
   const futureMy = allMy.filter(isFutureActive);
+  const myBookedDates = new Set(futureMy.map(a => parts(a.start, effectiveViewTz).date));
 
   if (state.receipt) {
     const a = state.receipt, cm = countryMeta(a.tz), pC = parts(a.start, a.tz), pA = parts(a.start, ARG_TZ);
@@ -3446,7 +3890,7 @@ function getStudentHTML() {
 
               <p class="text-[11px] text-muted leading-relaxed">Al confirmar se abrirá WhatsApp automáticamente con el aviso listo para enviar a Flavia y podrás guardarlo en Google Calendar.</p>
 
-              <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm disabled:opacity-60">${state.busy ? 'Confirmando...' : 'Confirmar turno'}</button>
+              <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm disabled:opacity-60">${!state.isOnline ? 'Sin conexión para confirmar' : state.busy ? 'Confirmando...' : 'Confirmar turno'}</button>
             </form>`;
     })() : `
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -3474,6 +3918,7 @@ function getStudentHTML() {
         minMonth,
         maxMonth,
         byDate,
+        myBookedDates,
         selectedDate: state.selectedDate,
         todayStr,
         tz: effectiveViewTz
@@ -3508,18 +3953,18 @@ function getStudentHTML() {
             ${daySlots.length === 0 ? '<p class="text-sm text-muted py-8 text-center">No quedan turnos disponibles para este día.</p>' : `
               ${morning.length > 0 ? `
                 <div class="text-[11px] font-medium text-muted mb-2">Mañana</div>
-                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2 mb-5">${morning.map(s => slotBtn(s)).join('')}</div>` : ''}
+                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2 mb-5">${morning.map(s => slotBtn(s, effectiveViewTz)).join('')}</div>` : ''}
               ${afternoon.length > 0 ? `
                 <div class="text-[11px] font-medium text-muted mb-2">Tarde / Noche</div>
-                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2">${afternoon.map(s => slotBtn(s)).join('')}</div>` : ''}
+                <div class="grid grid-cols-2 min-[400px]:grid-cols-3 sm:grid-cols-4 gap-2">${afternoon.map(s => slotBtn(s, effectiveViewTz)).join('')}</div>` : ''}
             `}
           </div>
         `}
       </div>
     </div>`;
 }
-const slotBtn = s => {
-  const showArgRef = state.viewTz !== ARG_TZ;
+const slotBtn = (s, viewTz = state.viewTz) => {
+  const showArgRef = (viewTz || state.viewTz) !== ARG_TZ;
   const dayBadge = formatDayOffsetBadge(s.argVsCliDiff);
   return `
     <button onclick="selectBookingSlot('${s.start}','${s.end}')" class="slot-pill min-h-[54px] py-2.5 px-2 rounded-xl text-center flex flex-col items-center justify-center">
@@ -4012,7 +4457,10 @@ Object.assign(window, {
   setCompareTz,
   setPatientSearch,
   copyAdminDaySummary,
-  goToAuth
+  goToAuth,
+  reconcileUncertainBooking,
+  checkForBuildUpdate,
+  applyPendingBuildUpdateIfSafe
 });
 
 function mountDevEnvironmentBanner() {
@@ -4042,11 +4490,14 @@ document.getElementById('app').addEventListener('focusout', () => {
   }, 0);
 });
 
-// Mantener horarios y reloj local al día al volver a la pestaña o pasar el minuto
+// Mantener horarios, versión de build y reloj local al día al volver a la pestaña o pasar el minuto
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !state.loading) {
     invalidateSlotsCache();
     scheduleLiveRender('visibility');
+    if (BUILD_ID !== 'dev') {
+      checkForBuildUpdate();
+    }
   }
 });
 
@@ -4057,16 +4508,42 @@ setInterval(() => {
   }
 }, 60000);
 
+setInterval(() => {
+  if (document.visibilityState === 'visible' && BUILD_ID !== 'dev') {
+    checkForBuildUpdate();
+  }
+}, BUILD_CHECK_INTERVAL_MS);
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('resize', () => {
     syncDateStripArrows('student-date-strip');
     syncDateStripArrows('reschedule-date-strip');
   }, { passive: true });
+  window.addEventListener('offline', () => {
+    state.isOnline = false;
+    render({ silent: true });
+    toast('Sin conexión a internet. Las confirmaciones están pausadas hasta recuperar red.', 'error');
+  });
+  window.addEventListener('online', () => {
+    state.isOnline = true;
+    invalidateSlotsCache();
+    render({ silent: true });
+    if (state.uncertainBooking) {
+      reconcileUncertainBooking();
+    }
+    syncRulesFromDb(true);
+    if (BUILD_ID !== 'dev') {
+      checkForBuildUpdate();
+    }
+  });
 }
 
 // Pintar interfaz de inmediato y cargar el backend en segundo plano
 mountDevEnvironmentBanner();
 render();
+if (BUILD_ID !== 'dev') {
+  checkForBuildUpdate();
+}
 getBackend()
   .then((fb) => {
     ensureRulesSubscription(fb);

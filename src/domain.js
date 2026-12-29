@@ -709,7 +709,10 @@ export function buildWhatsAppReminderTextFor({ appt, student, fallbackTz = ARG_T
   const pA = parts(appt.start, ARG_TZ);
   const nombre = student ? fullName(student) : '';
   const fecha = fmtDate(pC.date, tz, true).toLowerCase().replace(',', '');
-  const refArg = tz !== ARG_TZ ? ` (${pA.time} hs Argentina)` : '';
+  const fechaArg = fmtDate(pA.date, ARG_TZ, true).toLowerCase().replace(',', '');
+  const refArg = tz !== ARG_TZ
+    ? (pA.date !== pC.date ? ` (${fechaArg} a las ${pA.time} hs Argentina)` : ` (${pA.time} hs Argentina)`)
+    : '';
   return `Hola Flavia, soy ${nombre}, reservé un turno para el ${fecha} a las ${pC.time} hs${refArg}.`;
 }
 
@@ -729,10 +732,10 @@ export function buildGoogleCalendarUrlFor({ appt, fallbackTz = ARG_TZ }) {
   const tz = appt.tz || fallbackTz;
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: 'Sesión de Consejería Familiar · Lic. Flavia',
+    text: 'Sesión de Terapia Familiar y Consejería · Flavia Intorre',
     dates: `${toCalUtc(appt.start)}/${toCalUtc(appt.end)}`,
     ctz: tz,
-    details: appt.note ? `Nota: ${appt.note}` : 'Sesión online con la Lic. Flavia.'
+    details: appt.note ? `Nota: ${appt.note}` : 'Sesión online con Flavia Intorre.'
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
@@ -753,12 +756,12 @@ export function buildIcsContent({ appt, student, now = new Date(), countries = [
   const tz = appt.tz || ARG_TZ;
   const pA = parts(appt.start, ARG_TZ);
   const pC = parts(appt.start, tz);
-  const uid = `${appt.id || 'turno'}@licflavia.online`;
-  const summary = 'Sesión de Consejería Familiar · Lic. Flavia';
+  const uid = `${appt.id || 'turno'}@consejeriafamiliar.online`;
+  const summary = 'Sesión de Terapia Familiar y Consejería · Flavia Intorre';
   const detailsParts = [
     student ? `Consultante: ${fullName(student)}` : null,
     `Horario local (${meta(tz, countries).short}): ${pC.time} hs`,
-    tz !== ARG_TZ ? `Referencia Argentina: ${pA.time} hs` : null,
+    tz !== ARG_TZ ? `Referencia Argentina: ${pA.time} hs${pA.date !== pC.date ? ` (${fmtDate(pA.date, ARG_TZ)})` : ''}` : null,
     appt.modality === 'fija' ? `Modalidad: Fija ${appt.recurrence || ''}`.trim() : 'Modalidad: Sesión suelta',
     appt.note ? `Nota: ${appt.note}` : null
   ].filter(Boolean);
@@ -766,7 +769,7 @@ export function buildIcsContent({ appt, student, now = new Date(), countries = [
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Lic. Flavia//Psicologia Online//ES',
+    'PRODID:-//Flavia Intorre//Terapia Familiar y Consejeria Online//ES',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
@@ -850,7 +853,9 @@ export function buildDailyAgendaSummaryText({ dateStr, appts = [], students = []
     const st = students.find((s) => s.id === a.studentId);
     const pA = parts(a.start, ARG_TZ);
     const pC = parts(a.start, a.tz || ARG_TZ);
-    const loc = a.tz && a.tz !== ARG_TZ ? ` · ${pC.time} hs ${meta(a.tz, countries).short}` : '';
+    const loc = a.tz && a.tz !== ARG_TZ
+      ? ` · ${pC.time} hs ${meta(a.tz, countries).short}${pC.date !== pA.date ? ` (${fmtDate(pC.date, a.tz)})` : ''}`
+      : '';
     const mod = a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta';
     return `- ${pA.time} hs · ${fullName(st)} (${mod}${loc})`;
   });

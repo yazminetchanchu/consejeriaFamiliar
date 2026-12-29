@@ -20,7 +20,7 @@ rules_version = '2';
 //     to `firestore.rules`.
 //
 // ===============================================================
-// Assumed Data Model — Lic. Flavia Online (Consejería Familiar)
+// Assumed Data Model — Flavia Intorre · Terapia Familiar y Consejería Online
 // ===============================================================
 //
 // This security rules file assumes the following Firestore data structures:
