@@ -52,6 +52,7 @@ import {
   findAffectedAppointmentsForRulesChange
 } from './domain.js';
 
+const APP_VERSION = '1.0';
 const APP_ENV = import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'production';
 const IS_DEV_ENV = APP_ENV !== 'production';
 const DEV_ADMIN_EMAIL = IS_DEV_ENV
@@ -3265,6 +3266,10 @@ function getStudentHTML() {
           </div>
           <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl text-sm font-medium mt-1 disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar cambios'}</button>
         </form>
+
+        <div class="mt-6 pt-4 border-t border-hairline text-center text-[11px] text-muted tabular">
+          Versión ${APP_VERSION}
+        </div>
       </div>`;
   }
 

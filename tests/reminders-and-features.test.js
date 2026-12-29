@@ -198,6 +198,10 @@ test('Navegación mobile: panel fijo inferior con las 3 secciones para alumno y 
     assert.equal(h.app.state.receipt, null);
     assert.equal(h.app.state.studentTab, 'my');
 
+    // Pestaña Mi perfil muestra la versión de la aplicación
+    h.app.setStudentTab('profile');
+    assert.match(h.appEl.innerHTML, /Mi perfil[\s\S]*Versión 1\.0/);
+
     // Sesión administración: panel fijo inferior fuera de <main> con Agenda, Consultantes y Horarios
     await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'flavia@mail.com' });
     html = h.appEl.innerHTML;
