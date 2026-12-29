@@ -1281,335 +1281,334 @@ async function handleDevQuickAdminLogin() {
   }
 }
 
-  async function handleForgotPassword(e) {
-    if (e?.preventDefault) e.preventDefault();
-    if (state.busy) return;
-    const recoveryEl = document.getElementById('adm-recovery-email');
-    const loginEmailEl = document.getElementById('adm-email');
-    const targetEl = recoveryEl || loginEmailEl;
-    const email = (targetEl?.value || '').trim().toLowerCase();
-    if (!isValidEmail(email)) {
-      toast('Escribe primero tu correo electrónico para recibir el enlace de recuperación', 'info');
-      if (emailEl) emailEl.focus();
-      if (targetEl?.focus) targetEl.focus();
+async function handleForgotPassword(e) {
+  if (e?.preventDefault) e.preventDefault();
+  if (state.busy) return;
+  const recoveryEl = document.getElementById('adm-recovery-email');
+  const loginEmailEl = document.getElementById('adm-email');
+  const targetEl = recoveryEl || loginEmailEl;
+  const email = (targetEl?.value || '').trim().toLowerCase();
+  if (!isValidEmail(email)) {
+    toast('Escribe primero tu correo electrónico para recibir el enlace de recuperación', 'info');
+    if (targetEl?.focus) targetEl.focus();
+    return;
+  }
+  state.adminRecoveryEmail = email;
+  state.busy = true;
+  render({ silent: true });
+  try {
+    const fb = await getBackend();
+    await fb.resetAccountPassword(email);
+    state.showAdminRecovery = false;
+    toast(`Enviamos un enlace para restablecer la contraseña a ${email}`, 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo enviar el correo de recuperación.'), 'error');
+  } finally {
+    state.busy = false;
+    render({ silent: true });
+  }
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  if (state.busy) return;
+  try {
+    const rawDni = document.getElementById('reg-dni').value.trim();
+    const dni = normalizeDni(rawDni);
+    const firstName = document.getElementById('reg-name').value.trim();
+    const lastName = document.getElementById('reg-last').value.trim();
+    const email = document.getElementById('reg-email').value.trim().toLowerCase();
+    const birthDate = document.getElementById('reg-birth').value;
+    const residenceTz = document.getElementById('reg-tz').value;
+
+    state.regDraft = { firstName, lastName, dni: rawDni, birthDate, email, residenceTz };
+
+    if (!firstName || !lastName) { toast('Completa tu nombre y apellido', 'error'); return; }
+    if (dni.length < 6 || dni.length > 15) { toast('Ingresa un DNI válido (6 a 15 dígitos, sin puntos)', 'error'); return; }
+    if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
+    if (!birthDate) { toast('Selecciona tu fecha de nacimiento', 'error'); return; }
+    if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona el país donde resides', 'error'); return; }
+
+    state.busy = true;
+    _registering = true;
+    render();
+
+    const fb = await getBackend();
+    ensureRulesSubscription(fb);
+    const newSt = await fb.registerStudentAccount({
+      email,
+      dni,
+      firstName,
+      lastName,
+      birthDate,
+      residenceTz
+    });
+
+    const epoch = ++_sessionEpoch;
+    state.session = { role: 'student', id: newSt.uid, uid: newSt.uid, email };
+    state.students = [newSt];
+    state.appts = [];
+    state.busySlots = [];
+    state.studentTab = 'book';
+    state.viewTz = residenceTz;
+    state.selectedDate = null;
+    state.bookingSlot = null;
+    state.bookingMod = 'suelta';
+    state.bookingNote = '';
+    state.receipt = null;
+    state.regDraft = null;
+    state.loginDni = '';
+    state.mobileAuthOpen = false;
+    invalidateSlotsCache();
+    saveUiPrefs('student');
+
+    await new Promise((resolve) => {
+      let resolved = false;
+      const done = () => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 5000);
+      startStudentWorkspaceListeners(fb, newSt.uid, { email }, epoch, {
+        initialStudent: newSt,
+        onReady: done
+      });
+    });
+
+    toast(`Sesión creada correctamente. Horarios en ${countryMeta(residenceTz).short}.`, 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo crear la sesión. Intenta nuevamente.'), 'error');
+  } finally {
+    _registering = false;
+    state.busy = false;
+    render();
+  }
+}
+
+function logout() {
+  confirmAction({
+    title: 'Cerrar sesión',
+    message: '¿Deseas salir de tu sesión actual?',
+    confirmLabel: 'Salir',
+    onConfirm: async () => {
+      state.showAdminLogin = false;
+      state.showAdminRecovery = false;
+      state.loginDni = '';
+      state.adminEmail = '';
+      state.adminRecoveryEmail = ADMIN_EMAIL;
+      saveUiPrefs(null);
+      const fb = await getBackend();
+      await fb.signOutAccount();
+      toast('Sesión cerrada correctamente', 'info');
+    }
+  });
+}
+
+// --- Generador de series fijas ---
+function buildSeriesOccurrences(startUtc, modality, count, slotSource = state.busySlots, targetTz = ARG_TZ) {
+  return buildSeriesOccurrencesFor({
+    rules: state.rules,
+    startUtc,
+    modality,
+    count,
+    slotSource,
+    targetTz
+  });
+}
+
+// --- Acciones Consultante ---
+function changeAgendaCountry(tz) {
+  state.viewTz = tz;
+  state.selectedDate = null;
+  state.calendarMonth = null;
+  state.bookingSlot = null;
+  saveUiPrefs();
+  render();
+  toast(`Horarios adaptados a ${countryMeta(tz).name}`, 'info');
+}
+function selectBookingMod(mod) {
+  const noteEl = document.getElementById('f-note');
+  if (noteEl) state.bookingNote = noteEl.value;
+  state.bookingMod = mod;
+  render();
+}
+async function saveStudentProfile(e) {
+  e.preventDefault();
+  if (state.busy) return;
+  const st = currentStudent();
+  if (!st) { toast('No se pudo cargar tu perfil. Vuelve a iniciar sesión.', 'error'); return; }
+  const email = document.getElementById('prof-email').value.trim().toLowerCase();
+  const residenceTz = document.getElementById('prof-tz').value;
+  if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
+  if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
+
+  state.busy = true;
+  render({ silent: true });
+
+  try {
+    const fb = await getBackend();
+    await fb.updateStudentProfileDoc(st.id, { email, residenceTz });
+    // Confirmar actualización solo tras el guardado exitoso en la base de datos
+    st.email = email;
+    st.residenceTz = residenceTz;
+    state.viewTz = residenceTz;
+    state.selectedDate = null;
+    saveUiPrefs();
+    toast(`Cambios guardados y confirmados. Residencia: ${countryMeta(st.residenceTz).short}`, 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudieron guardar los cambios del perfil'), 'error');
+  } finally {
+    state.busy = false;
+    render({ silent: true });
+  }
+}
+
+async function confirmStudentBooking(e) {
+  e.preventDefault();
+  if (state.busy) return;
+  let confirmedAppt = null;
+  let waWindow = null;
+  try {
+    const st = currentStudent();
+    if (!st || !state.bookingSlot || !state.rulesLoadedFromDb) {
+      toast('No se pudo procesar la reserva. Selecciona el horario nuevamente.', 'error');
+      state.bookingSlot = null;
+      render({ silent: true });
       return;
     }
-    state.adminRecoveryEmail = email;
+    if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, state.busySlots)) {
+      toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
+      state.bookingSlot = null;
+      render({ silent: true });
+      return;
+    }
+    const modSel = state.rules.allowStudentFixed ? (state.bookingMod || 'suelta') : 'suelta';
+    if (modSel !== 'suelta') {
+      const localValid = buildSeriesOccurrences(
+        state.bookingSlot.start,
+        modSel,
+        state.rules.defaultFixedCount,
+        state.busySlots
+      ).filter(o => !o.conflict && !o.blocked);
+      if (localValid.length === 0) {
+        toast('No hay disponibilidad para generar la serie fija', 'error');
+        return;
+      }
+    }
+    const note = document.getElementById('f-note').value.trim();
+
+    // Pre-abrir pestaña dentro del gesto de usuario solo si hay WhatsApp configurado en la BD
+    waWindow = getWhatsAppNumber() ? prepareWhatsAppWindow() : null;
+
     state.busy = true;
     render({ silent: true });
-    try {
-      const fb = await getBackend();
-      await fb.resetAccountPassword(email);
-      state.showAdminRecovery = false;
-      toast(`Enviamos un enlace para restablecer la contraseña a ${email}`, 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudo enviar el correo de recuperación.'), 'error');
-    } finally {
-      state.busy = false;
-      render({ silent: true });
+
+    const fb = await getBackend();
+    // Verificación fresca de disponibilidad para evitar doble reserva concurrente
+    const freshSlots = await fb.fetchActiveBusySlots();
+    state.busySlots = freshSlots;
+    invalidateSlotsCache();
+
+    if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, freshSlots)) {
+      toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
+      state.bookingSlot = null;
+      return;
     }
-  }
 
-  async function handleRegister(e) {
-    e.preventDefault();
-    if (state.busy) return;
-    try {
-      const rawDni = document.getElementById('reg-dni').value.trim();
-      const dni = normalizeDni(rawDni);
-      const firstName = document.getElementById('reg-name').value.trim();
-      const lastName = document.getElementById('reg-last').value.trim();
-      const email = document.getElementById('reg-email').value.trim().toLowerCase();
-      const birthDate = document.getElementById('reg-birth').value;
-      const residenceTz = document.getElementById('reg-tz').value;
-
-      state.regDraft = { firstName, lastName, dni: rawDni, birthDate, email, residenceTz };
-
-      if (!firstName || !lastName) { toast('Completa tu nombre y apellido', 'error'); return; }
-      if (dni.length < 6 || dni.length > 15) { toast('Ingresa un DNI válido (6 a 15 dígitos, sin puntos)', 'error'); return; }
-      if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
-      if (!birthDate) { toast('Selecciona tu fecha de nacimiento', 'error'); return; }
-      if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona el país donde resides', 'error'); return; }
-
-      state.busy = true;
-      _registering = true;
-      render();
-
-      const fb = await getBackend();
-      ensureRulesSubscription(fb);
-      const newSt = await fb.registerStudentAccount({
-        email,
-        dni,
-        firstName,
-        lastName,
-        birthDate,
-        residenceTz
-      });
-
-      const epoch = ++_sessionEpoch;
-      state.session = { role: 'student', id: newSt.uid, uid: newSt.uid, email };
-      state.students = [newSt];
-      state.appts = [];
-      state.busySlots = [];
-      state.studentTab = 'book';
-      state.viewTz = residenceTz;
-      state.selectedDate = null;
+    const nowTs = Date.now();
+    if (modSel === 'suelta') {
+      const appt = {
+        id: `t_${nowTs}_${st.id.slice(0, 6)}`,
+        studentId: st.id,
+        start: state.bookingSlot.start,
+        end: state.bookingSlot.end,
+        tz: state.viewTz,
+        status: 'Confirmado',
+        modality: 'suelta',
+        recurrence: null,
+        seriesId: null,
+        isLastSession: false,
+        note
+      };
+      await fb.createAppointmentsBatch([appt], st.id, 'Activo');
+      upsertLocalAppointments([appt]);
+      upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: st.id }]);
+      invalidateSlotsCache();
+      st.processStatus = 'Activo';
+      state.receipt = appt;
+      confirmedAppt = appt;
       state.bookingSlot = null;
       state.bookingMod = 'suelta';
       state.bookingNote = '';
-      state.receipt = null;
-      state.regDraft = null;
-      state.loginDni = '';
-      state.mobileAuthOpen = false;
-      invalidateSlotsCache();
-      saveUiPrefs('student');
-
-      await new Promise((resolve) => {
-        let resolved = false;
-        const done = () => {
-          if (resolved) return;
-          resolved = true;
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(done, 5000);
-        startStudentWorkspaceListeners(fb, newSt.uid, { email }, epoch, {
-          initialStudent: newSt,
-          onReady: done
-        });
-      });
-
-      toast(`Sesión creada correctamente. Horarios en ${countryMeta(residenceTz).short}.`, 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudo crear la sesión. Intenta nuevamente.'), 'error');
-    } finally {
-      _registering = false;
-      state.busy = false;
-      render();
-    }
-  }
-
-  function logout() {
-    confirmAction({
-      title: 'Cerrar sesión',
-      message: '¿Deseas salir de tu sesión actual?',
-      confirmLabel: 'Salir',
-      onConfirm: async () => {
-        state.showAdminLogin = false;
-        state.showAdminRecovery = false;
-        state.loginDni = '';
-        state.adminEmail = '';
-        state.adminRecoveryEmail = ADMIN_EMAIL;
-        saveUiPrefs(null);
-        const fb = await getBackend();
-        await fb.signOutAccount();
-        toast('Sesión cerrada correctamente', 'info');
+      toast('Turno guardado y confirmado correctamente', 'success');
+    } else {
+      const occs = buildSeriesOccurrences(state.bookingSlot.start, modSel, state.rules.defaultFixedCount, freshSlots);
+      const valid = occs.filter(o => !o.conflict && !o.blocked);
+      if (valid.length === 0) {
+        toast('No hay disponibilidad para generar la serie fija', 'error');
+        return;
       }
-    });
-  }
-
-  // --- Generador de series fijas ---
-  function buildSeriesOccurrences(startUtc, modality, count, slotSource = state.busySlots, targetTz = ARG_TZ) {
-    return buildSeriesOccurrencesFor({
-      rules: state.rules,
-      startUtc,
-      modality,
-      count,
-      slotSource,
-      targetTz
-    });
-  }
-
-  // --- Acciones Consultante ---
-  function changeAgendaCountry(tz) {
-    state.viewTz = tz;
-    state.selectedDate = null;
-    state.calendarMonth = null;
-    state.bookingSlot = null;
-    saveUiPrefs();
-    render();
-    toast(`Horarios adaptados a ${countryMeta(tz).name}`, 'info');
-  }
-  function selectBookingMod(mod) {
-    const noteEl = document.getElementById('f-note');
-    if (noteEl) state.bookingNote = noteEl.value;
-    state.bookingMod = mod;
-    render();
-  }
-  async function saveStudentProfile(e) {
-    e.preventDefault();
-    if (state.busy) return;
-    const st = currentStudent();
-    if (!st) { toast('No se pudo cargar tu perfil. Vuelve a iniciar sesión.', 'error'); return; }
-    const email = document.getElementById('prof-email').value.trim().toLowerCase();
-    const residenceTz = document.getElementById('prof-tz').value;
-    if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
-    if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
-
-    state.busy = true;
+      const serId = `ser_${nowTs}_${st.id.slice(0, 6)}`;
+      const created = valid.map((o, idx) => ({
+        id: `t_${nowTs}_${idx}_${st.id.slice(0, 6)}`,
+        studentId: st.id,
+        start: o.start,
+        end: o.end,
+        tz: state.viewTz,
+        status: 'Confirmado',
+        modality: 'fija',
+        recurrence: modSel,
+        seriesId: serId,
+        isLastSession: false,
+        note
+      }));
+      await fb.createAppointmentsBatch(created, st.id, 'Activo');
+      upsertLocalAppointments(created);
+      upsertLocalBusySlots(
+        created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: st.id }))
+      );
+      invalidateSlotsCache();
+      st.processStatus = 'Activo';
+      state.receipt = created[0];
+      confirmedAppt = created[0];
+      state.bookingSlot = null;
+      state.bookingMod = 'suelta';
+      state.bookingNote = '';
+      toast(`Serie fija guardada y confirmada (${created.length} encuentros)`, 'success');
+    }
+  } catch (err) {
+    toast(formatBackendError(err, 'Ocurrió un error al confirmar el turno. Intenta nuevamente.'), 'error');
+  } finally {
+    state.busy = false;
     render({ silent: true });
-
-    try {
-      const fb = await getBackend();
-      await fb.updateStudentProfileDoc(st.id, { email, residenceTz });
-      // Confirmar actualización solo tras el guardado exitoso en la base de datos
-      st.email = email;
-      st.residenceTz = residenceTz;
-      state.viewTz = residenceTz;
-      state.selectedDate = null;
-      saveUiPrefs();
-      toast(`Cambios guardados y confirmados. Residencia: ${countryMeta(st.residenceTz).short}`, 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudieron guardar los cambios del perfil'), 'error');
-    } finally {
-      state.busy = false;
-      render({ silent: true });
+    if (confirmedAppt && getWhatsAppNumber()) {
+      openWhatsAppReminderAuto(confirmedAppt, waWindow);
+    } else {
+      closePreparedWhatsAppWindow(waWindow);
     }
   }
+}
 
-  async function confirmStudentBooking(e) {
-    e.preventDefault();
-    if (state.busy) return;
-    let confirmedAppt = null;
-    let waWindow = null;
-    try {
-      const st = currentStudent();
-      if (!st || !state.bookingSlot || !state.rulesLoadedFromDb) {
-        toast('No se pudo procesar la reserva. Selecciona el horario nuevamente.', 'error');
-        state.bookingSlot = null;
-        render({ silent: true });
-        return;
-      }
-      if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, state.busySlots)) {
-        toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
-        state.bookingSlot = null;
-        render({ silent: true });
-        return;
-      }
-      const modSel = state.rules.allowStudentFixed ? (state.bookingMod || 'suelta') : 'suelta';
-      if (modSel !== 'suelta') {
-        const localValid = buildSeriesOccurrences(
-          state.bookingSlot.start,
-          modSel,
-          state.rules.defaultFixedCount,
-          state.busySlots
-        ).filter(o => !o.conflict && !o.blocked);
-        if (localValid.length === 0) {
-          toast('No hay disponibilidad para generar la serie fija', 'error');
-          return;
-        }
-      }
-      const note = document.getElementById('f-note').value.trim();
-
-      // Pre-abrir pestaña dentro del gesto de usuario solo si hay WhatsApp configurado en la BD
-      waWindow = getWhatsAppNumber() ? prepareWhatsAppWindow() : null;
-
-      state.busy = true;
-      render({ silent: true });
-
-      const fb = await getBackend();
-      // Verificación fresca de disponibilidad para evitar doble reserva concurrente
-      const freshSlots = await fb.fetchActiveBusySlots();
-      state.busySlots = freshSlots;
-      invalidateSlotsCache();
-
-      if (hasOverlap(state.bookingSlot.start, state.bookingSlot.end, null, freshSlots)) {
-        toast('Este horario ya fue ocupado. Por favor elige otro.', 'error');
-        state.bookingSlot = null;
-        return;
-      }
-
-      const nowTs = Date.now();
-      if (modSel === 'suelta') {
-        const appt = {
-          id: `t_${nowTs}_${st.id.slice(0, 6)}`,
-          studentId: st.id,
-          start: state.bookingSlot.start,
-          end: state.bookingSlot.end,
-          tz: state.viewTz,
-          status: 'Confirmado',
-          modality: 'suelta',
-          recurrence: null,
-          seriesId: null,
-          isLastSession: false,
-          note
-        };
-        await fb.createAppointmentsBatch([appt], st.id, 'Activo');
-        upsertLocalAppointments([appt]);
-        upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: st.id }]);
-        invalidateSlotsCache();
-        st.processStatus = 'Activo';
-        state.receipt = appt;
-        confirmedAppt = appt;
-        state.bookingSlot = null;
-        state.bookingMod = 'suelta';
-        state.bookingNote = '';
-        toast('Turno guardado y confirmado correctamente', 'success');
-      } else {
-        const occs = buildSeriesOccurrences(state.bookingSlot.start, modSel, state.rules.defaultFixedCount, freshSlots);
-        const valid = occs.filter(o => !o.conflict && !o.blocked);
-        if (valid.length === 0) {
-          toast('No hay disponibilidad para generar la serie fija', 'error');
-          return;
-        }
-        const serId = `ser_${nowTs}_${st.id.slice(0, 6)}`;
-        const created = valid.map((o, idx) => ({
-          id: `t_${nowTs}_${idx}_${st.id.slice(0, 6)}`,
-          studentId: st.id,
-          start: o.start,
-          end: o.end,
-          tz: state.viewTz,
-          status: 'Confirmado',
-          modality: 'fija',
-          recurrence: modSel,
-          seriesId: serId,
-          isLastSession: false,
-          note
-        }));
-        await fb.createAppointmentsBatch(created, st.id, 'Activo');
-        upsertLocalAppointments(created);
-        upsertLocalBusySlots(
-          created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: st.id }))
-        );
-        invalidateSlotsCache();
-        st.processStatus = 'Activo';
-        state.receipt = created[0];
-        confirmedAppt = created[0];
-        state.bookingSlot = null;
-        state.bookingMod = 'suelta';
-        state.bookingNote = '';
-        toast(`Serie fija guardada y confirmada (${created.length} encuentros)`, 'success');
-      }
-    } catch (err) {
-      toast(formatBackendError(err, 'Ocurrió un error al confirmar el turno. Intenta nuevamente.'), 'error');
-    } finally {
-      state.busy = false;
-      render({ silent: true });
-      if (confirmedAppt && getWhatsAppNumber()) {
-        openWhatsAppReminderAuto(confirmedAppt, waWindow);
-      } else {
-        closePreparedWhatsAppWindow(waWindow);
-      }
+// --- Cancelar / Baja / Última sesión ---
+let cancelCtx = { id: null, by: 'student' };
+function openCancelFlow(id, by) {
+  const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
+  if (!a || !st) { toast('No se encontró el turno seleccionado', 'error'); return; }
+  if (by === 'student' && Number.isFinite(state.rules.minHours)) {
+    const check = canStudentModifyAppointment(a, state.rules.minHours);
+    if (!check.allowed) {
+      toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cancelar desde el panel`, 'error');
+      return;
     }
   }
+  cancelCtx = { id, by };
+  const tz = by === 'admin' ? ARG_TZ : (state.viewTz || a.tz || st.residenceTz || ARG_TZ), pC = parts(a.start, tz), m = countryMeta(tz);
+  const isFija = a.modality === 'fija' && a.seriesId;
+  const futureInSeries = isFija ? state.appts.filter(x => x.seriesId === a.seriesId && x.status !== 'Cancelado' && new Date(x.start).getTime() >= new Date(a.start).getTime()).length : 0;
 
-  // --- Cancelar / Baja / Última sesión ---
-  let cancelCtx = { id: null, by: 'student' };
-  function openCancelFlow(id, by) {
-    const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
-    if (!a || !st) { toast('No se encontró el turno seleccionado', 'error'); return; }
-    if (by === 'student' && Number.isFinite(state.rules.minHours)) {
-      const check = canStudentModifyAppointment(a, state.rules.minHours);
-      if (!check.allowed) {
-        toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cancelar desde el panel`, 'error');
-        return;
-      }
-    }
-    cancelCtx = { id, by };
-    const tz = by === 'admin' ? ARG_TZ : (state.viewTz || a.tz || st.residenceTz || ARG_TZ), pC = parts(a.start, tz), m = countryMeta(tz);
-    const isFija = a.modality === 'fija' && a.seriesId;
-    const futureInSeries = isFija ? state.appts.filter(x => x.seriesId === a.seriesId && x.status !== 'Cancelado' && new Date(x.start).getTime() >= new Date(a.start).getTime()).length : 0;
-
-    openModal(`
+  openModal(`
     <form onsubmit="applyCancelFlow(event,'${id}','${by}')" class="p-6">
       <div class="flex justify-between items-start gap-3">
         <div class="min-w-0">
@@ -1640,113 +1639,113 @@ async function handleDevQuickAdminLogin() {
         <button type="submit" class="w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl bg-[#B24C4C] hover:bg-[#993E3E] text-white text-xs font-medium transition">Confirmar cancelación</button>
       </div>
     </form>`, { type: 'cancelFlow', id });
+}
+
+function updateCancelAltaHint() {
+  const hint = document.getElementById('c-alta-hint');
+  if (!hint) return;
+  const isLast = document.getElementById('c-last')?.checked;
+  if (!isLast) { hint.classList.add('hidden'); return; }
+  const a = state.appts.find(x => x.id === cancelCtx.id);
+  const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
+  const plan = evaluateCancellationPlan({ appts: state.appts, targetAppt: a, scope, isLast: true });
+
+  if (plan.remainingFutureCount > 0) {
+    hint.textContent = cancelCtx.by === 'admin'
+      ? `Aviso: aún quedarán ${plan.remainingFutureCount} turno(s) futuro(s) activo(s). El estado seguirá como Activo hasta completar o cancelar los restantes.`
+      : `Aviso: aún te quedarán ${plan.remainingFutureCount} turno(s) futuro(s) agendado(s).`;
+    hint.classList.remove('hidden');
+  } else {
+    hint.classList.add('hidden');
   }
+}
 
-  function updateCancelAltaHint() {
-    const hint = document.getElementById('c-alta-hint');
-    if (!hint) return;
-    const isLast = document.getElementById('c-last')?.checked;
-    if (!isLast) { hint.classList.add('hidden'); return; }
-    const a = state.appts.find(x => x.id === cancelCtx.id);
-    const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
-    const plan = evaluateCancellationPlan({ appts: state.appts, targetAppt: a, scope, isLast: true });
+async function applyCancelFlow(e, id, by) {
+  e.preventDefault();
+  if (state.busy) return;
+  const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
+  if (!a || !st) { toast('No se encontró el turno a cancelar', 'error'); closeModal(); return; }
+  const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
+  const isLast = document.getElementById('c-last').checked;
+  const note = document.getElementById('c-note').value.trim();
 
-    if (plan.remainingFutureCount > 0) {
-      hint.textContent = cancelCtx.by === 'admin'
-        ? `Aviso: aún quedarán ${plan.remainingFutureCount} turno(s) futuro(s) activo(s). El estado seguirá como Activo hasta completar o cancelar los restantes.`
-        : `Aviso: aún te quedarán ${plan.remainingFutureCount} turno(s) futuro(s) agendado(s).`;
-      hint.classList.remove('hidden');
-    } else {
-      hint.classList.add('hidden');
-    }
-  }
+  const { affected, remainingFutureCount, nextProcessStatus } = evaluateCancellationPlan({
+    appts: state.appts,
+    targetAppt: a,
+    scope,
+    isLast
+  });
+  const affectedIds = new Set(affected.map(x => x.id));
+  const remainingFuture = remainingFutureCount > 0;
 
-  async function applyCancelFlow(e, id, by) {
-    e.preventDefault();
-    if (state.busy) return;
-    const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
-    if (!a || !st) { toast('No se encontró el turno a cancelar', 'error'); closeModal(); return; }
-    const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
-    const isLast = document.getElementById('c-last').checked;
-    const note = document.getElementById('c-note').value.trim();
+  const batchItems = affected.map(x => ({
+    id: x.id,
+    ...(note ? { note } : {}),
+    ...(isLast && x.id === a.id ? { isLastSession: true } : {})
+  }));
 
-    const { affected, remainingFutureCount, nextProcessStatus } = evaluateCancellationPlan({
-      appts: state.appts,
-      targetAppt: a,
-      scope,
-      isLast
+  state.busy = true;
+  try {
+    const fb = await getBackend();
+    await fb.cancelAppointmentsBatch({
+      items: batchItems,
+      studentUid: st.id,
+      nextProcessStatus
     });
-    const affectedIds = new Set(affected.map(x => x.id));
-    const remainingFuture = remainingFutureCount > 0;
 
-    const batchItems = affected.map(x => ({
-      id: x.id,
-      ...(note ? { note } : {}),
-      ...(isLast && x.id === a.id ? { isLastSession: true } : {})
-    }));
-
-    state.busy = true;
-    try {
-      const fb = await getBackend();
-      await fb.cancelAppointmentsBatch({
-        items: batchItems,
-        studentUid: st.id,
-        nextProcessStatus
-      });
-
-      // Solo actualizar estado y cerrar modal cuando la cancelación se confirmó en la BD
-      affected.forEach(x => {
-        x.status = 'Cancelado';
-        if (note) x.note = note;
-        if (isLast && x.id === a.id) x.isLastSession = true;
-      });
-      state.busySlots = state.busySlots.filter(s => !affectedIds.has(s.id));
-      invalidateSlotsCache();
-      if (nextProcessStatus) {
-        st.processStatus = nextProcessStatus;
-        const rawSt = _adminRawStudents.find(x => x.id === st.id);
-        if (rawSt) rawSt.processStatus = nextProcessStatus;
-      }
-      if (state.receipt?.id === id) state.receipt = null;
-
-      closeModal();
-      render({ silent: true });
-
-      if (isLast && !remainingFuture) toast(by === 'admin' ? 'Cancelación guardada y proceso finalizado (Alta)' : 'Turno cancelado y marcado como última sesión', 'success');
-      else if (isLast && remainingFuture) toast(by === 'admin' ? 'Cancelación guardada. Sigue Activo por tener otros turnos futuros.' : 'Cancelación guardada. Todavía tienes otros turnos futuros agendados.', 'info');
-      else toast(scope === 'series' ? 'Serie fija cancelada y horarios liberados' : 'Cancelación guardada y confirmada', 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudo completar la cancelación. Intenta nuevamente.'), 'error');
-    } finally {
-      state.busy = false;
+    // Solo actualizar estado y cerrar modal cuando la cancelación se confirmó en la BD
+    affected.forEach(x => {
+      x.status = 'Cancelado';
+      if (note) x.note = note;
+      if (isLast && x.id === a.id) x.isLastSession = true;
+    });
+    state.busySlots = state.busySlots.filter(s => !affectedIds.has(s.id));
+    invalidateSlotsCache();
+    if (nextProcessStatus) {
+      st.processStatus = nextProcessStatus;
+      const rawSt = _adminRawStudents.find(x => x.id === st.id);
+      if (rawSt) rawSt.processStatus = nextProcessStatus;
     }
-  }
+    if (state.receipt?.id === id) state.receipt = null;
 
-  // --- Modal Cambiar Turno ---
-  let rDraft = { id: null, date: null, by: 'student' };
-  function openCambiarTurno(id, by) {
-    const a = state.appts.find(x => x.id === id);
-    if (!a) { toast('No se encontró el turno seleccionado', 'error'); return; }
-    if (by === 'student' && Number.isFinite(state.rules.minHours) && (new Date(a.start).getTime() - Date.now()) / 3600000 < state.rules.minHours) {
-      toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cambiar desde el panel`, 'error');
-      return;
-    }
-    rDraft = { id, date: null, by };
-    renderCambiarTurno();
-  }
-  function setRescheduleDate(d) {
-    rDraft.date = d;
-    renderCambiarTurno();
-  }
-  function renderCambiarTurno() {
-    const a = state.appts.find(x => x.id === rDraft.id), st = state.students.find(x => x.id === a.studentId);
-    const isAdm = rDraft.by === 'admin', tz = isAdm ? a.tz : (state.viewTz || a.tz || st?.residenceTz || ARG_TZ), m = countryMeta(tz);
-    const slots = getFreeSlots(tz, a.id, !isAdm), key = isAdm ? 'argDate' : 'cliDate';
-    const dates = [...new Set(slots.map(s => s[key]))];
-    if (!rDraft.date || !dates.includes(rDraft.date)) rDraft.date = dates[0] || null;
-    const daySlots = slots.filter(s => s[key] === rDraft.date);
+    closeModal();
+    render({ silent: true });
 
-    openModal(`
+    if (isLast && !remainingFuture) toast(by === 'admin' ? 'Cancelación guardada y proceso finalizado (Alta)' : 'Turno cancelado y marcado como última sesión', 'success');
+    else if (isLast && remainingFuture) toast(by === 'admin' ? 'Cancelación guardada. Sigue Activo por tener otros turnos futuros.' : 'Cancelación guardada. Todavía tienes otros turnos futuros agendados.', 'info');
+    else toast(scope === 'series' ? 'Serie fija cancelada y horarios liberados' : 'Cancelación guardada y confirmada', 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo completar la cancelación. Intenta nuevamente.'), 'error');
+  } finally {
+    state.busy = false;
+  }
+}
+
+// --- Modal Cambiar Turno ---
+let rDraft = { id: null, date: null, by: 'student' };
+function openCambiarTurno(id, by) {
+  const a = state.appts.find(x => x.id === id);
+  if (!a) { toast('No se encontró el turno seleccionado', 'error'); return; }
+  if (by === 'student' && Number.isFinite(state.rules.minHours) && (new Date(a.start).getTime() - Date.now()) / 3600000 < state.rules.minHours) {
+    toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cambiar desde el panel`, 'error');
+    return;
+  }
+  rDraft = { id, date: null, by };
+  renderCambiarTurno();
+}
+function setRescheduleDate(d) {
+  rDraft.date = d;
+  renderCambiarTurno();
+}
+function renderCambiarTurno() {
+  const a = state.appts.find(x => x.id === rDraft.id), st = state.students.find(x => x.id === a.studentId);
+  const isAdm = rDraft.by === 'admin', tz = isAdm ? a.tz : (state.viewTz || a.tz || st?.residenceTz || ARG_TZ), m = countryMeta(tz);
+  const slots = getFreeSlots(tz, a.id, !isAdm), key = isAdm ? 'argDate' : 'cliDate';
+  const dates = [...new Set(slots.map(s => s[key]))];
+  if (!rDraft.date || !dates.includes(rDraft.date)) rDraft.date = dates[0] || null;
+  const daySlots = slots.filter(s => s[key] === rDraft.date);
+
+  openModal(`
     <div class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
         <div class="min-w-0">
@@ -1758,8 +1757,8 @@ async function handleDevQuickAdminLogin() {
 
       <div class="mt-4 px-3.5 py-2.5 rounded-xl tint-neutral border text-xs leading-relaxed">
         ${a.modality === 'fija'
-        ? `<strong class="text-[#2E1A47] font-medium">Sesión fija (${a.recurrence}):</strong> este cambio aplica solo a este encuentro; el resto de la serie conserva su horario habitual.`
-        : `<strong class="text-[#2E1A47] font-medium">Sesión suelta:</strong> encuentro único de ${state.rules.duration} minutos.`}
+      ? `<strong class="text-[#2E1A47] font-medium">Sesión fija (${a.recurrence}):</strong> este cambio aplica solo a este encuentro; el resto de la serie conserva su horario habitual.`
+      : `<strong class="text-[#2E1A47] font-medium">Sesión suelta:</strong> encuentro único de ${state.rules.duration} minutos.`}
       </div>
 
       <div class="relative flex items-center gap-1.5 sm:gap-2 py-3.5">
@@ -1767,14 +1766,14 @@ async function handleDevQuickAdminLogin() {
           class="flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowLeft}</button>
         <div id="reschedule-date-strip" onscroll="syncDateStripArrows('reschedule-date-strip')" class="flex-1 min-w-0 flex gap-2 overflow-x-auto no-scrollbar snap-x snap-mandatory py-1">
           ${dates.map(d => {
-          const ch = fmtDayChip(d, isAdm ? ARG_TZ : tz);
-          const active = d === rDraft.date;
-          return `
+        const ch = fmtDayChip(d, isAdm ? ARG_TZ : tz);
+        const active = d === rDraft.date;
+        return `
               <button type="button" ${active ? 'data-date-chip-active="true"' : ''} onclick="setRescheduleDate('${d}')" class="snap-start shrink-0 min-w-[74px] px-3 py-2.5 rounded-xl border text-center transition ${active ? 'btn-primary border-transparent shadow-[0_6px_14px_-8px_rgba(109,59,158,0.55)]' : 'bg-white border-[#E6D9F0] hover:border-[#9B6BCE] text-[#2E1A47]'}">
                 <div class="text-[10px] uppercase tracking-wider ${active ? 'text-white/75' : 'text-muted'}">${ch.wk}</div>
                 <div class="text-sm font-semibold tabular mt-0.5">${ch.day} ${ch.mon}</div>
               </button>`;
-        }).join('')}
+      }).join('')}
         </div>
         <button type="button" data-strip-next="reschedule-date-strip" onclick="scrollDateStrip('reschedule-date-strip', 1)" aria-label="Ver días próximos"
           class="flex shrink-0 w-8 h-8 rounded-xl btn-ghost bg-white items-center justify-center disabled:opacity-30 disabled:cursor-not-allowed">${ICON.arrowRight}</button>
@@ -1782,89 +1781,89 @@ async function handleDevQuickAdminLogin() {
 
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-1">
         ${daySlots.map(s => {
-          const admBadge = formatDayOffsetBadge(s.cliVsArgDiff);
-          const stuBadge = formatDayOffsetBadge(s.argVsCliDiff);
-          return `
+        const admBadge = formatDayOffsetBadge(s.cliVsArgDiff);
+        const stuBadge = formatDayOffsetBadge(s.argVsCliDiff);
+        return `
           <button onclick="confirmCambiarTurno('${s.start}','${s.end}','${tz}')" class="slot-pill min-h-[58px] p-3 rounded-xl text-center">
             <div class="text-sm font-semibold tabular text-[#2E1A47]">${isAdm ? s.argTime : s.cliTime} hs</div>
             <div class="text-[11px] text-muted mt-0.5 tabular leading-tight">${isAdm ? `${s.cliTime} ${m.short}${admBadge ? ` (${admBadge})` : ''}` : `${s.argTime} Arg${stuBadge ? ` · ${stuBadge}` : ''}`}</div>
           </button>`;
-        }).join('')}
+      }).join('')}
       </div>
     </div>`, { type: 'cambiarTurno', id: rDraft.id });
-    scheduleStripSync('reschedule-date-strip', { ensureActive: true });
-  }
-  function confirmCambiarTurno(s, e, tz) {
-    const isAdm = rDraft.by === 'admin';
-    const showTz = isAdm ? ARG_TZ : tz;
-    const p = parts(s, showTz);
-    confirmAction({
-      title: 'Confirmar cambio de horario',
-      message: `La sesión pasará al ${fmtDate(p.date, showTz, true)} a las ${p.time} hs (${countryMeta(showTz).short}). ¿Deseas confirmar el cambio?`,
-      confirmLabel: 'Confirmar cambio',
-      onConfirm: () => applyCambiarTurno(s, e, tz)
-    });
-  }
-  async function applyCambiarTurno(s, e, tz) {
-    if (state.busy) return;
-    state.busy = true;
-    try {
-      if (hasOverlap(s, e, rDraft.id, state.busySlots)) {
-        toast('El horario elegido ya no está disponible. Elige otro.', 'error');
-        renderCambiarTurno();
-        return;
-      }
-      const fb = await getBackend();
-      const freshSlots = await fb.fetchActiveBusySlots();
-      state.busySlots = freshSlots;
-      invalidateSlotsCache();
-      if (hasOverlap(s, e, rDraft.id, freshSlots)) {
-        toast('El horario elegido ya no está disponible. Elige otro.', 'error');
-        renderCambiarTurno();
-        return;
-      }
-      const a = state.appts.find(x => x.id === rDraft.id);
-      if (!a) { toast('No se encontró el turno a modificar', 'error'); return; }
-      const nextTz = rDraft.by === 'student' ? tz : a.tz;
-
-      // Esperar confirmación real de la BD antes de actualizar la vista y cerrar el modal
-      await fb.rescheduleAppointmentDoc(a.id, { start: s, end: e, tz: nextTz });
-      a.start = s; a.end = e; a.status = 'Confirmado'; a.tz = nextTz;
-      upsertLocalBusySlots([{ id: a.id, start: s, end: e, status: 'Confirmado', ownerUid: a.studentId }]);
-      invalidateSlotsCache();
-      if (state.receipt?.id === a.id) state.receipt = a;
-      closeModal();
-      render({ silent: true });
-      toast(a.modality === 'fija' ? 'Cambio guardado y confirmado solo para este encuentro; la serie mantiene su horario habitual' : 'Cambio de horario guardado y confirmado', 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudo cambiar el horario. Intenta nuevamente.'), 'error');
-    } finally {
-      state.busy = false;
-    }
-  }
-
-  // --- Modal Agendar Admin ---
-  let admAg = { sUtc: null, eUtc: null, studentId: null, modality: 'suelta', count: null, isLast: false };
-  function openAdminAgendar(sUtc, eUtc) {
-    if (!state.students.length) {
-      toast('Todavía no hay consultantes registrados para agendar.', 'info');
+  scheduleStripSync('reschedule-date-strip', { ensureActive: true });
+}
+function confirmCambiarTurno(s, e, tz) {
+  const isAdm = rDraft.by === 'admin';
+  const showTz = isAdm ? ARG_TZ : tz;
+  const p = parts(s, showTz);
+  confirmAction({
+    title: 'Confirmar cambio de horario',
+    message: `La sesión pasará al ${fmtDate(p.date, showTz, true)} a las ${p.time} hs (${countryMeta(showTz).short}). ¿Deseas confirmar el cambio?`,
+    confirmLabel: 'Confirmar cambio',
+    onConfirm: () => applyCambiarTurno(s, e, tz)
+  });
+}
+async function applyCambiarTurno(s, e, tz) {
+  if (state.busy) return;
+  state.busy = true;
+  try {
+    if (hasOverlap(s, e, rDraft.id, state.busySlots)) {
+      toast('El horario elegido ya no está disponible. Elige otro.', 'error');
+      renderCambiarTurno();
       return;
     }
-    admAg = { sUtc, eUtc, studentId: state.students[0].id, modality: 'suelta', count: state.rules.defaultFixedCount || 2, isLast: false };
-    renderAdminAgendar();
-  }
-  function setAdmAgField(key, val) {
-    admAg[key] = val;
-    if (key !== 'isLast') renderAdminAgendar();
-  }
-  function renderAdminAgendar() {
-    const p = state.students.find(x => x.id === admAg.studentId);
-    if (!p) return;
-    const m = countryMeta(p.residenceTz);
-    const pArg = parts(admAg.sUtc, ARG_TZ), pCli = parts(admAg.sUtc, p.residenceTz);
-    const occs = admAg.modality === 'suelta' ? [] : buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count);
+    const fb = await getBackend();
+    const freshSlots = await fb.fetchActiveBusySlots();
+    state.busySlots = freshSlots;
+    invalidateSlotsCache();
+    if (hasOverlap(s, e, rDraft.id, freshSlots)) {
+      toast('El horario elegido ya no está disponible. Elige otro.', 'error');
+      renderCambiarTurno();
+      return;
+    }
+    const a = state.appts.find(x => x.id === rDraft.id);
+    if (!a) { toast('No se encontró el turno a modificar', 'error'); return; }
+    const nextTz = rDraft.by === 'student' ? tz : a.tz;
 
-    openModal(`
+    // Esperar confirmación real de la BD antes de actualizar la vista y cerrar el modal
+    await fb.rescheduleAppointmentDoc(a.id, { start: s, end: e, tz: nextTz });
+    a.start = s; a.end = e; a.status = 'Confirmado'; a.tz = nextTz;
+    upsertLocalBusySlots([{ id: a.id, start: s, end: e, status: 'Confirmado', ownerUid: a.studentId }]);
+    invalidateSlotsCache();
+    if (state.receipt?.id === a.id) state.receipt = a;
+    closeModal();
+    render({ silent: true });
+    toast(a.modality === 'fija' ? 'Cambio guardado y confirmado solo para este encuentro; la serie mantiene su horario habitual' : 'Cambio de horario guardado y confirmado', 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo cambiar el horario. Intenta nuevamente.'), 'error');
+  } finally {
+    state.busy = false;
+  }
+}
+
+// --- Modal Agendar Admin ---
+let admAg = { sUtc: null, eUtc: null, studentId: null, modality: 'suelta', count: null, isLast: false };
+function openAdminAgendar(sUtc, eUtc) {
+  if (!state.students.length) {
+    toast('Todavía no hay consultantes registrados para agendar.', 'info');
+    return;
+  }
+  admAg = { sUtc, eUtc, studentId: state.students[0].id, modality: 'suelta', count: state.rules.defaultFixedCount || 2, isLast: false };
+  renderAdminAgendar();
+}
+function setAdmAgField(key, val) {
+  admAg[key] = val;
+  if (key !== 'isLast') renderAdminAgendar();
+}
+function renderAdminAgendar() {
+  const p = state.students.find(x => x.id === admAg.studentId);
+  if (!p) return;
+  const m = countryMeta(p.residenceTz);
+  const pArg = parts(admAg.sUtc, ARG_TZ), pCli = parts(admAg.sUtc, p.residenceTz);
+  const occs = admAg.modality === 'suelta' ? [] : buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count);
+
+  openModal(`
     <form onsubmit="saveAdminAgendar(event)" class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
         <div class="min-w-0">
@@ -1919,141 +1918,141 @@ async function handleDevQuickAdminLogin() {
         <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium">Confirmar</button>
       </div>
     </form>`, { type: 'adminAgendar', id: admAg.sUtc });
-  }
-  async function saveAdminAgendar(e) {
-    e.preventDefault();
-    if (_savingAdminAgendar) return;
-    _savingAdminAgendar = true;
-    try {
-      const p = state.students.find(x => x.id === admAg.studentId);
-      const note = document.getElementById('ag-note').value.trim();
-      if (!p) { toast('Selecciona un consultante válido', 'error'); return; }
+}
+async function saveAdminAgendar(e) {
+  e.preventDefault();
+  if (_savingAdminAgendar) return;
+  _savingAdminAgendar = true;
+  try {
+    const p = state.students.find(x => x.id === admAg.studentId);
+    const note = document.getElementById('ag-note').value.trim();
+    if (!p) { toast('Selecciona un consultante válido', 'error'); return; }
 
-      const fb = await getBackend();
-      const freshSlots = await fb.fetchActiveBusySlots();
-      state.busySlots = freshSlots;
+    const fb = await getBackend();
+    const freshSlots = await fb.fetchActiveBusySlots();
+    state.busySlots = freshSlots;
+    invalidateSlotsCache();
+    const nowTs = Date.now();
+
+    if (admAg.modality === 'suelta') {
+      if (hasOverlap(admAg.sUtc, admAg.eUtc, null, freshSlots)) {
+        toast('Ese horario ya fue ocupado. Elige otro.', 'error');
+        return;
+      }
+      const appt = {
+        id: `t_${nowTs}_${p.id.slice(0, 6)}`,
+        studentId: p.id,
+        start: admAg.sUtc,
+        end: admAg.eUtc,
+        tz: p.residenceTz,
+        status: 'Confirmado',
+        modality: 'suelta',
+        recurrence: null,
+        seriesId: null,
+        isLastSession: admAg.isLast,
+        note
+      };
+      const setAlta = admAg.isLast && !state.appts.some(x => x.studentId === p.id && isFutureActive(x) && new Date(x.start) > new Date(admAg.sUtc));
+      await fb.createAppointmentsBatch([appt], p.id, setAlta ? 'Alta' : null);
+      upsertLocalAppointments([appt]);
+      upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: p.id }]);
       invalidateSlotsCache();
-      const nowTs = Date.now();
-
-      if (admAg.modality === 'suelta') {
-        if (hasOverlap(admAg.sUtc, admAg.eUtc, null, freshSlots)) {
-          toast('Ese horario ya fue ocupado. Elige otro.', 'error');
-          return;
-        }
-        const appt = {
-          id: `t_${nowTs}_${p.id.slice(0, 6)}`,
-          studentId: p.id,
-          start: admAg.sUtc,
-          end: admAg.eUtc,
-          tz: p.residenceTz,
-          status: 'Confirmado',
-          modality: 'suelta',
-          recurrence: null,
-          seriesId: null,
-          isLastSession: admAg.isLast,
-          note
-        };
-        const setAlta = admAg.isLast && !state.appts.some(x => x.studentId === p.id && isFutureActive(x) && new Date(x.start) > new Date(admAg.sUtc));
-        await fb.createAppointmentsBatch([appt], p.id, setAlta ? 'Alta' : null);
-        upsertLocalAppointments([appt]);
-        upsertLocalBusySlots([{ id: appt.id, start: appt.start, end: appt.end, status: 'Confirmado', ownerUid: p.id }]);
-        invalidateSlotsCache();
-        if (setAlta) {
-          p.processStatus = 'Alta';
-          const rawSt = _adminRawStudents.find(x => x.id === p.id);
-          if (rawSt) rawSt.processStatus = 'Alta';
-        }
-        closeModal();
-        render({ silent: true });
-        toast(`Sesión guardada y confirmada con ${fullName(p)}`, 'success');
-      } else {
-        const occs = buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count, freshSlots).filter(o => !o.conflict && !o.blocked);
-        if (occs.length === 0) { toast('No hubo fechas libres para generar la serie fija', 'error'); return; }
-        const serId = `ser_${nowTs}_${p.id.slice(0, 6)}`;
-        const created = occs.map((o, i) => ({
-          id: `t_${nowTs}_${i}_${p.id.slice(0, 6)}`,
-          studentId: p.id,
-          start: o.start,
-          end: o.end,
-          tz: p.residenceTz,
-          status: 'Confirmado',
-          modality: 'fija',
-          recurrence: admAg.modality,
-          seriesId: serId,
-          isLastSession: false,
-          note
-        }));
-        await fb.createAppointmentsBatch(created, p.id, 'Activo');
-        upsertLocalAppointments(created);
-        upsertLocalBusySlots(
-          created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: p.id }))
-        );
-        invalidateSlotsCache();
-        p.processStatus = 'Activo';
+      if (setAlta) {
+        p.processStatus = 'Alta';
         const rawSt = _adminRawStudents.find(x => x.id === p.id);
-        if (rawSt) rawSt.processStatus = 'Activo';
-        closeModal();
-        render({ silent: true });
-        toast(`Serie fija (${created.length} sesiones) guardada y confirmada con ${fullName(p)}`, 'success');
+        if (rawSt) rawSt.processStatus = 'Alta';
       }
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudo agendar la sesión. Intenta nuevamente.'), 'error');
-    } finally {
-      _savingAdminAgendar = false;
+      closeModal();
+      render({ silent: true });
+      toast(`Sesión guardada y confirmada con ${fullName(p)}`, 'success');
+    } else {
+      const occs = buildSeriesOccurrences(admAg.sUtc, admAg.modality, admAg.count, freshSlots).filter(o => !o.conflict && !o.blocked);
+      if (occs.length === 0) { toast('No hubo fechas libres para generar la serie fija', 'error'); return; }
+      const serId = `ser_${nowTs}_${p.id.slice(0, 6)}`;
+      const created = occs.map((o, i) => ({
+        id: `t_${nowTs}_${i}_${p.id.slice(0, 6)}`,
+        studentId: p.id,
+        start: o.start,
+        end: o.end,
+        tz: p.residenceTz,
+        status: 'Confirmado',
+        modality: 'fija',
+        recurrence: admAg.modality,
+        seriesId: serId,
+        isLastSession: false,
+        note
+      }));
+      await fb.createAppointmentsBatch(created, p.id, 'Activo');
+      upsertLocalAppointments(created);
+      upsertLocalBusySlots(
+        created.map(a => ({ id: a.id, start: a.start, end: a.end, status: 'Confirmado', ownerUid: p.id }))
+      );
+      invalidateSlotsCache();
+      p.processStatus = 'Activo';
+      const rawSt = _adminRawStudents.find(x => x.id === p.id);
+      if (rawSt) rawSt.processStatus = 'Activo';
+      closeModal();
+      render({ silent: true });
+      toast(`Serie fija (${created.length} sesiones) guardada y confirmada con ${fullName(p)}`, 'success');
     }
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudo agendar la sesión. Intenta nuevamente.'), 'error');
+  } finally {
+    _savingAdminAgendar = false;
+  }
+}
+
+// --- Bloqueo de días y reglas ---
+let _pendingRulesImpact = null;
+
+async function getLatestAdminApptsForImpact() {
+  try {
+    const fb = await getBackend();
+    const freshFuture = await fb.fetchFutureActiveAppointments();
+    const byId = new Map(state.appts.map(a => [a.id, a]));
+    for (const a of freshFuture) {
+      byId.set(a.id, a);
+    }
+    const merged = visibleApptsList([...byId.values()]);
+    state.appts = merged;
+    return merged;
+  } catch {
+    return state.appts;
+  }
+}
+
+async function proposeRulesChange(candidateRules, { changeTitle, successMsg, rerender = true }) {
+  const latestAppts = await getLatestAdminApptsForImpact();
+  const impact = findAffectedAppointmentsForRulesChange({
+    currentRules: state.rules,
+    nextRules: candidateRules,
+    appts: latestAppts,
+    students: state.students
+  });
+
+  if (impact.count === 0) {
+    await persistCandidateRules(candidateRules, successMsg, rerender);
+    return;
   }
 
-  // --- Bloqueo de días y reglas ---
-  let _pendingRulesImpact = null;
+  _pendingRulesImpact = {
+    candidateRules,
+    impact,
+    changeTitle,
+    successMsg
+  };
+  openRulesImpactModal(_pendingRulesImpact);
+}
 
-  async function getLatestAdminApptsForImpact() {
-    try {
-      const fb = await getBackend();
-      const freshFuture = await fb.fetchFutureActiveAppointments();
-      const byId = new Map(state.appts.map(a => [a.id, a]));
-      for (const a of freshFuture) {
-        byId.set(a.id, a);
-      }
-      const merged = visibleApptsList([...byId.values()]);
-      state.appts = merged;
-      return merged;
-    } catch {
-      return state.appts;
-    }
-  }
+function openRulesImpactModal({ impact, changeTitle }) {
+  const datesCount = impact.affectedDates.length;
+  const seriesNote = impact.uniqueSeriesCount > 0
+    ? ` (incluye ${impact.seriesOccurrencesCount} encuentro${impact.seriesOccurrencesCount === 1 ? '' : 's'} de ${impact.uniqueSeriesCount} serie${impact.uniqueSeriesCount === 1 ? '' : 's'} fija${impact.uniqueSeriesCount === 1 ? '' : 's'})`
+    : '';
+  const visibleItems = impact.affected.slice(0, 8);
+  const extraCount = Math.max(0, impact.affected.length - visibleItems.length);
 
-  async function proposeRulesChange(candidateRules, { changeTitle, successMsg, rerender = true }) {
-    const latestAppts = await getLatestAdminApptsForImpact();
-    const impact = findAffectedAppointmentsForRulesChange({
-      currentRules: state.rules,
-      nextRules: candidateRules,
-      appts: latestAppts,
-      students: state.students
-    });
-
-    if (impact.count === 0) {
-      await persistCandidateRules(candidateRules, successMsg, rerender);
-      return;
-    }
-
-    _pendingRulesImpact = {
-      candidateRules,
-      impact,
-      changeTitle,
-      successMsg
-    };
-    openRulesImpactModal(_pendingRulesImpact);
-  }
-
-  function openRulesImpactModal({ impact, changeTitle }) {
-    const datesCount = impact.affectedDates.length;
-    const seriesNote = impact.uniqueSeriesCount > 0
-      ? ` (incluye ${impact.seriesOccurrencesCount} encuentro${impact.seriesOccurrencesCount === 1 ? '' : 's'} de ${impact.uniqueSeriesCount} serie${impact.uniqueSeriesCount === 1 ? '' : 's'} fija${impact.uniqueSeriesCount === 1 ? '' : 's'})`
-      : '';
-    const visibleItems = impact.affected.slice(0, 8);
-    const extraCount = Math.max(0, impact.affected.length - visibleItems.length);
-
-    openModal(`
+  openModal(`
     <div class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
         <div class="min-w-0">
@@ -2108,341 +2107,341 @@ async function handleDevQuickAdminLogin() {
         <button type="button" onclick="confirmRulesImpactSave(true)" class="btn-primary w-full sm:w-auto min-h-[42px] px-5 py-2 rounded-xl text-xs font-medium">Guardar y revisar turnos</button>
       </div>
     </div>`, { type: 'rulesImpact' });
+}
+
+function cancelRulesImpactModal() {
+  _pendingRulesImpact = null;
+  closeModal();
+  render();
+}
+
+async function confirmRulesImpactSave(goToAgenda = true) {
+  const pending = _pendingRulesImpact;
+  if (!pending) return;
+
+  const { candidateRules, impact } = pending;
+  const saved = await persistCandidateRules(candidateRules, null, false);
+  if (!saved) return;
+
+  _pendingRulesImpact = null;
+  closeModal();
+
+  if (goToAgenda && impact.firstAffectedDate) {
+    state.adminTab = 'agenda';
+    state.adminDay = impact.firstAffectedDate;
+    saveUiPrefs();
   }
+  render({ silent: true });
 
-  function cancelRulesImpactModal() {
-    _pendingRulesImpact = null;
-    closeModal();
-    render();
+  if (goToAgenda && impact.firstAffectedDate) {
+    toast(
+      `Regla guardada y confirmada. Revisá ${impact.count} turno${impact.count === 1 ? '' : 's'} marcado${impact.count === 1 ? '' : 's'} en la agenda.`,
+      'info'
+    );
+  } else {
+    toast(
+      `Regla guardada y confirmada (${impact.count} turno${impact.count === 1 ? '' : 's'} marcado${impact.count === 1 ? '' : 's'} fuera de horario).`,
+      'success'
+    );
   }
+}
 
-  async function confirmRulesImpactSave(goToAgenda = true) {
-    const pending = _pendingRulesImpact;
-    if (!pending) return;
+async function saveInitialRulesConfig() {
+  const draft = cloneRules(getEditableRules());
+  const waInput = document.getElementById('wa-num-input');
+  if (waInput && waInput.value.trim()) {
+    draft.whatsappNumber = waInput.value.replace(/\D/g, '');
+  }
+  await persistCandidateRules(draft, 'Configuración guardada y confirmada correctamente');
+}
 
-    const { candidateRules, impact } = pending;
-    const saved = await persistCandidateRules(candidateRules, null, false);
-    if (!saved) return;
-
-    _pendingRulesImpact = null;
-    closeModal();
-
-    if (goToAgenda && impact.firstAffectedDate) {
-      state.adminTab = 'agenda';
-      state.adminDay = impact.firstAffectedDate;
-      saveUiPrefs();
-    }
+async function blockDate() {
+  const v = document.getElementById('b-d').value;
+  const todayArg = parts(new Date(), ARG_TZ).date;
+  if (!v) { toast('Selecciona una fecha para bloquear', 'error'); return; }
+  if (v < todayArg) { toast('No es posible bloquear una fecha pasada', 'error'); return; }
+  const source = getEditableRules();
+  const activeBlocked = purgePastBlockedDates(source.blocked, todayArg, MAX_BLOCKED_DATES + 1);
+  if (activeBlocked.includes(v)) { toast('Esa fecha ya se encuentra bloqueada', 'error'); return; }
+  if (activeBlocked.length >= MAX_BLOCKED_DATES) {
+    toast(`Puedes mantener hasta ${MAX_BLOCKED_DATES} fechas futuras bloqueadas a la vez`, 'error');
+    return;
+  }
+  const candidate = cloneRules(source);
+  candidate.blocked = purgePastBlockedDates([...activeBlocked, v], todayArg, MAX_BLOCKED_DATES);
+  if (!state.rulesLoadedFromDb) {
+    state.rulesDraft = candidate;
     render({ silent: true });
-
-    if (goToAgenda && impact.firstAffectedDate) {
-      toast(
-        `Regla guardada y confirmada. Revisá ${impact.count} turno${impact.count === 1 ? '' : 's'} marcado${impact.count === 1 ? '' : 's'} en la agenda.`,
-        'info'
-      );
-    } else {
-      toast(
-        `Regla guardada y confirmada (${impact.count} turno${impact.count === 1 ? '' : 's'} marcado${impact.count === 1 ? '' : 's'} fuera de horario).`,
-        'success'
-      );
-    }
+    return;
   }
-
-  async function saveInitialRulesConfig() {
+  await proposeRulesChange(candidate, {
+    changeTitle: `Bloquear ${fmtDate(v, ARG_TZ, true)}`,
+    successMsg: 'Día bloqueado y confirmado'
+  });
+}
+function unblockDate(d) {
+  if (!state.rulesLoadedFromDb) {
     const draft = cloneRules(getEditableRules());
-    const waInput = document.getElementById('wa-num-input');
-    if (waInput && waInput.value.trim()) {
-      draft.whatsappNumber = waInput.value.replace(/\D/g, '');
-    }
-    await persistCandidateRules(draft, 'Configuración guardada y confirmada correctamente');
+    draft.blocked = draft.blocked.filter(x => x !== d);
+    state.rulesDraft = draft;
+    render({ silent: true });
+    return;
   }
-
-  async function blockDate() {
-    const v = document.getElementById('b-d').value;
-    const todayArg = parts(new Date(), ARG_TZ).date;
-    if (!v) { toast('Selecciona una fecha para bloquear', 'error'); return; }
-    if (v < todayArg) { toast('No es posible bloquear una fecha pasada', 'error'); return; }
-    const source = getEditableRules();
-    const activeBlocked = purgePastBlockedDates(source.blocked, todayArg, MAX_BLOCKED_DATES + 1);
-    if (activeBlocked.includes(v)) { toast('Esa fecha ya se encuentra bloqueada', 'error'); return; }
-    if (activeBlocked.length >= MAX_BLOCKED_DATES) {
-      toast(`Puedes mantener hasta ${MAX_BLOCKED_DATES} fechas futuras bloqueadas a la vez`, 'error');
-      return;
+  confirmAction({
+    title: 'Quitar bloqueo de fecha',
+    message: `¿Volver a habilitar el ${fmtDate(d, ARG_TZ, true)} para reservas?`,
+    confirmLabel: 'Habilitar fecha',
+    onConfirm: async () => {
+      const candidate = cloneRules(state.rules);
+      candidate.blocked = candidate.blocked.filter(x => x !== d);
+      await persistCandidateRules(candidate, 'Fecha desbloqueada y confirmada');
     }
-    const candidate = cloneRules(source);
-    candidate.blocked = purgePastBlockedDates([...activeBlocked, v], todayArg, MAX_BLOCKED_DATES);
-    if (!state.rulesLoadedFromDb) {
-      state.rulesDraft = candidate;
-      render({ silent: true });
-      return;
-    }
-    await proposeRulesChange(candidate, {
-      changeTitle: `Bloquear ${fmtDate(v, ARG_TZ, true)}`,
-      successMsg: 'Día bloqueado y confirmado'
-    });
-  }
-  function unblockDate(d) {
+  });
+}
+async function updateRule(key, rawVal, min, max, label) {
+  if (rawVal === '' || rawVal === null || rawVal === undefined) {
     if (!state.rulesLoadedFromDb) {
       const draft = cloneRules(getEditableRules());
-      draft.blocked = draft.blocked.filter(x => x !== d);
+      draft[key] = null;
       state.rulesDraft = draft;
-      render({ silent: true });
       return;
     }
-    confirmAction({
-      title: 'Quitar bloqueo de fecha',
-      message: `¿Volver a habilitar el ${fmtDate(d, ARG_TZ, true)} para reservas?`,
-      confirmLabel: 'Habilitar fecha',
-      onConfirm: async () => {
-        const candidate = cloneRules(state.rules);
-        candidate.blocked = candidate.blocked.filter(x => x !== d);
-        await persistCandidateRules(candidate, 'Fecha desbloqueada y confirmada');
-      }
-    });
+    toast(`${label} es obligatorio`, 'error');
+    render();
+    return;
   }
-  async function updateRule(key, rawVal, min, max, label) {
-    if (rawVal === '' || rawVal === null || rawVal === undefined) {
-      if (!state.rulesLoadedFromDb) {
-        const draft = cloneRules(getEditableRules());
-        draft[key] = null;
-        state.rulesDraft = draft;
+  const n = Number(rawVal);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    toast(`${label} debe estar entre ${min} y ${max}`, 'error');
+    render();
+    return;
+  }
+  if (!state.rulesLoadedFromDb) {
+    const draft = cloneRules(getEditableRules());
+    draft[key] = Math.round(n);
+    state.rulesDraft = draft;
+    return;
+  }
+  const candidate = cloneRules(state.rules);
+  candidate[key] = Math.round(n);
+  await persistCandidateRules(candidate, `${label} guardado y confirmado`);
+}
+async function toggleAllowStudentFixed(checked) {
+  if (!state.rulesLoadedFromDb) {
+    const draft = cloneRules(getEditableRules());
+    draft.allowStudentFixed = checked;
+    state.rulesDraft = draft;
+    return;
+  }
+  const candidate = cloneRules(state.rules);
+  candidate.allowStudentFixed = checked;
+  await persistCandidateRules(candidate, 'Opción guardada y confirmada', false);
+}
+async function toggleWeeklyDay(day, checked) {
+  if (!state.rulesLoadedFromDb) {
+    const draft = cloneRules(getEditableRules());
+    draft.weekly[day].on = checked;
+    state.rulesDraft = draft;
+    render({ silent: true });
+    return;
+  }
+  const candidate = cloneRules(state.rules);
+  candidate.weekly[day].on = checked;
+  if (checked) {
+    await persistCandidateRules(candidate, `Agenda de ${DAYS_NAME[day]} guardada y confirmada`);
+    return;
+  }
+  await proposeRulesChange(candidate, {
+    changeTitle: `Desactivar ${DAYS_NAME[day]}`,
+    successMsg: `Agenda de ${DAYS_NAME[day]} guardada y confirmada`
+  });
+}
+async function updateWeeklyBlockTime(day, idx, field, val) {
+  const source = getEditableRules();
+  const blocks = source.weekly[day]?.blocks || [];
+  const b = blocks[idx];
+  if (!b || !val) { toast('Ingresa un horario válido', 'error'); render(); return; }
+  const nextStart = field === 'start' ? val : b.start;
+  const nextEnd = field === 'end' ? val : b.end;
+  if (toM(nextStart) >= toM(nextEnd)) {
+    toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
+    render();
+    return;
+  }
+  if (hasWeeklyBlockOverlap(blocks, { start: nextStart, end: nextEnd }, idx)) {
+    toast('Este bloque se superpone con otro horario del mismo día', 'error');
+    render();
+    return;
+  }
+  const candidate = cloneRules(source);
+  candidate.weekly[day].blocks[idx][field] = val;
+  if (!state.rulesLoadedFromDb) {
+    state.rulesDraft = candidate;
+    render({ silent: true });
+    return;
+  }
+  await proposeRulesChange(candidate, {
+    changeTitle: `Ajustar horario de ${DAYS_NAME[day]}`,
+    successMsg: 'Horario guardado y confirmado',
+    rerender: true
+  });
+}
+async function removeWeeklyBlock(day, idx) {
+  const source = getEditableRules();
+  const candidate = cloneRules(source);
+  candidate.weekly[day].blocks.splice(idx, 1);
+  if (!state.rulesLoadedFromDb) {
+    state.rulesDraft = candidate;
+    render({ silent: true });
+    return;
+  }
+  const latestAppts = await getLatestAdminApptsForImpact();
+  const impact = findAffectedAppointmentsForRulesChange({
+    currentRules: state.rules,
+    nextRules: candidate,
+    appts: latestAppts,
+    students: state.students
+  });
+
+  if (impact.count > 0) {
+    _pendingRulesImpact = {
+      candidateRules: candidate,
+      impact,
+      changeTitle: `Quitar franja horaria de ${DAYS_NAME[day]}`,
+      successMsg: 'Bloque horario eliminado y confirmado'
+    };
+    openRulesImpactModal(_pendingRulesImpact);
+    return;
+  }
+
+  confirmAction({
+    title: 'Quitar bloque horario',
+    message: `¿Eliminar esta franja horaria de ${DAYS_NAME[day]}?`,
+    confirmLabel: 'Quitar',
+    danger: true,
+    onConfirm: async () => {
+      await persistCandidateRules(candidate, 'Bloque horario eliminado y confirmado');
+    }
+  });
+}
+async function addWeeklyBlock(day, explicitStart = null, explicitEnd = null) {
+  const source = getEditableRules();
+  const blocks = source.weekly[day]?.blocks || [];
+  if (blocks.length >= MAX_WEEKLY_BLOCKS) {
+    toast(`Puedes configurar hasta ${MAX_WEEKLY_BLOCKS} bloques horarios por día`, 'error');
+    return;
+  }
+  const startVal = explicitStart !== null
+    ? String(explicitStart).trim()
+    : String(document.getElementById(`new-block-start-${day}`)?.value || '').trim();
+  const endVal = explicitEnd !== null
+    ? String(explicitEnd).trim()
+    : String(document.getElementById(`new-block-end-${day}`)?.value || '').trim();
+  const timeStartRe = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+  const timeEndRe = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
+  if (!timeStartRe.test(startVal) || !timeEndRe.test(endVal)) {
+    toast('Indica hora de inicio y fin válidas para agregar el bloque', 'error');
+    return;
+  }
+  if (toM(startVal) >= toM(endVal)) {
+    toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
+    return;
+  }
+  const candidateBlock = { start: startVal, end: endVal };
+  if (hasWeeklyBlockOverlap(blocks, candidateBlock)) {
+    toast('Este bloque se superpone con otro horario del mismo día', 'error');
+    return;
+  }
+  const candidate = cloneRules(source);
+  candidate.weekly[day].blocks.push(candidateBlock);
+  candidate.weekly[day].blocks.sort((a, b) => toM(a.start) - toM(b.start));
+  if (!state.rulesLoadedFromDb) {
+    state.rulesDraft = candidate;
+    render({ silent: true });
+    return;
+  }
+  await persistCandidateRules(candidate, 'Bloque horario guardado y confirmado');
+}
+
+async function addAdminCountry() {
+  const selectEl = document.getElementById('admin-country-select');
+  const tz = String(selectEl?.value || '').trim();
+  if (!tz) {
+    toast('Selecciona un país para agregar', 'error');
+    return;
+  }
+  const entry = COUNTRY_CATALOG.find(c => c.tz === tz);
+  if (!entry) {
+    toast('El país seleccionado no es válido', 'error');
+    return;
+  }
+  const source = getEditableRules();
+  const res = addCountryToList(normalizeCountriesList(source.countries, MAX_COUNTRIES), entry, MAX_COUNTRIES);
+  if (!res.ok) {
+    toast(res.error, 'error');
+    return;
+  }
+  const candidate = cloneRules(source);
+  candidate.countries = res.countries;
+  if (!state.rulesLoadedFromDb) {
+    state.rulesDraft = candidate;
+    render({ silent: true });
+    return;
+  }
+  await persistCandidateRules(candidate, `${entry.name} guardado en los países habilitados`);
+}
+
+function removeAdminCountry(tz) {
+  const source = getEditableRules();
+  const current = normalizeCountriesList(source.countries, MAX_COUNTRIES);
+  const entry = current.find(c => c.tz === tz);
+  if (!entry) return;
+  if (!state.rulesLoadedFromDb) {
+    const res = removeCountryFromList(current, tz);
+    if (!res.ok) { toast(res.error, 'error'); return; }
+    const draft = cloneRules(source);
+    draft.countries = res.countries;
+    state.rulesDraft = draft;
+    render({ silent: true });
+    return;
+  }
+  const usedCount = state.students.filter(s => s.residenceTz === tz).length;
+  const message = usedCount > 0
+    ? `Hay ${usedCount} ${usedCount === 1 ? 'consultante registrado' : 'consultantes registrados'} con residencia en ${entry.name}. Sus perfiles conservarán su horario, pero dejará de aparecer para nuevas selecciones. ¿Deseas quitarlo?`
+    : `¿Quitar a ${entry.name} de la lista de países habilitados?`;
+  confirmAction({
+    title: 'Quitar país',
+    message,
+    confirmLabel: 'Quitar',
+    danger: true,
+    onConfirm: async () => {
+      const res = removeCountryFromList(getActiveCountries(), tz);
+      if (!res.ok) {
+        toast(res.error, 'error');
         return;
       }
-      toast(`${label} es obligatorio`, 'error');
-      render();
-      return;
-    }
-    const n = Number(rawVal);
-    if (!Number.isFinite(n) || n < min || n > max) {
-      toast(`${label} debe estar entre ${min} y ${max}`, 'error');
-      render();
-      return;
-    }
-    if (!state.rulesLoadedFromDb) {
-      const draft = cloneRules(getEditableRules());
-      draft[key] = Math.round(n);
-      state.rulesDraft = draft;
-      return;
-    }
-    const candidate = cloneRules(state.rules);
-    candidate[key] = Math.round(n);
-    await persistCandidateRules(candidate, `${label} guardado y confirmado`);
-  }
-  async function toggleAllowStudentFixed(checked) {
-    if (!state.rulesLoadedFromDb) {
-      const draft = cloneRules(getEditableRules());
-      draft.allowStudentFixed = checked;
-      state.rulesDraft = draft;
-      return;
-    }
-    const candidate = cloneRules(state.rules);
-    candidate.allowStudentFixed = checked;
-    await persistCandidateRules(candidate, 'Opción guardada y confirmada', false);
-  }
-  async function toggleWeeklyDay(day, checked) {
-    if (!state.rulesLoadedFromDb) {
-      const draft = cloneRules(getEditableRules());
-      draft.weekly[day].on = checked;
-      state.rulesDraft = draft;
-      render({ silent: true });
-      return;
-    }
-    const candidate = cloneRules(state.rules);
-    candidate.weekly[day].on = checked;
-    if (checked) {
-      await persistCandidateRules(candidate, `Agenda de ${DAYS_NAME[day]} guardada y confirmada`);
-      return;
-    }
-    await proposeRulesChange(candidate, {
-      changeTitle: `Desactivar ${DAYS_NAME[day]}`,
-      successMsg: `Agenda de ${DAYS_NAME[day]} guardada y confirmada`
-    });
-  }
-  async function updateWeeklyBlockTime(day, idx, field, val) {
-    const source = getEditableRules();
-    const blocks = source.weekly[day]?.blocks || [];
-    const b = blocks[idx];
-    if (!b || !val) { toast('Ingresa un horario válido', 'error'); render(); return; }
-    const nextStart = field === 'start' ? val : b.start;
-    const nextEnd = field === 'end' ? val : b.end;
-    if (toM(nextStart) >= toM(nextEnd)) {
-      toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
-      render();
-      return;
-    }
-    if (hasWeeklyBlockOverlap(blocks, { start: nextStart, end: nextEnd }, idx)) {
-      toast('Este bloque se superpone con otro horario del mismo día', 'error');
-      render();
-      return;
-    }
-    const candidate = cloneRules(source);
-    candidate.weekly[day].blocks[idx][field] = val;
-    if (!state.rulesLoadedFromDb) {
-      state.rulesDraft = candidate;
-      render({ silent: true });
-      return;
-    }
-    await proposeRulesChange(candidate, {
-      changeTitle: `Ajustar horario de ${DAYS_NAME[day]}`,
-      successMsg: 'Horario guardado y confirmado',
-      rerender: true
-    });
-  }
-  async function removeWeeklyBlock(day, idx) {
-    const source = getEditableRules();
-    const candidate = cloneRules(source);
-    candidate.weekly[day].blocks.splice(idx, 1);
-    if (!state.rulesLoadedFromDb) {
-      state.rulesDraft = candidate;
-      render({ silent: true });
-      return;
-    }
-    const latestAppts = await getLatestAdminApptsForImpact();
-    const impact = findAffectedAppointmentsForRulesChange({
-      currentRules: state.rules,
-      nextRules: candidate,
-      appts: latestAppts,
-      students: state.students
-    });
-
-    if (impact.count > 0) {
-      _pendingRulesImpact = {
-        candidateRules: candidate,
-        impact,
-        changeTitle: `Quitar franja horaria de ${DAYS_NAME[day]}`,
-        successMsg: 'Bloque horario eliminado y confirmado'
-      };
-      openRulesImpactModal(_pendingRulesImpact);
-      return;
-    }
-
-    confirmAction({
-      title: 'Quitar bloque horario',
-      message: `¿Eliminar esta franja horaria de ${DAYS_NAME[day]}?`,
-      confirmLabel: 'Quitar',
-      danger: true,
-      onConfirm: async () => {
-        await persistCandidateRules(candidate, 'Bloque horario eliminado y confirmado');
+      const candidate = cloneRules(state.rules);
+      candidate.countries = res.countries;
+      const saved = await persistCandidateRules(candidate, `${entry.name} quitado y confirmado`);
+      if (saved && state.compareTz === tz) {
+        state.compareTz = '';
+        saveUiPrefs();
+        render({ silent: true });
       }
-    });
-  }
-  async function addWeeklyBlock(day, explicitStart = null, explicitEnd = null) {
-    const source = getEditableRules();
-    const blocks = source.weekly[day]?.blocks || [];
-    if (blocks.length >= MAX_WEEKLY_BLOCKS) {
-      toast(`Puedes configurar hasta ${MAX_WEEKLY_BLOCKS} bloques horarios por día`, 'error');
-      return;
     }
-    const startVal = explicitStart !== null
-      ? String(explicitStart).trim()
-      : String(document.getElementById(`new-block-start-${day}`)?.value || '').trim();
-    const endVal = explicitEnd !== null
-      ? String(explicitEnd).trim()
-      : String(document.getElementById(`new-block-end-${day}`)?.value || '').trim();
-    const timeStartRe = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-    const timeEndRe = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
-    if (!timeStartRe.test(startVal) || !timeEndRe.test(endVal)) {
-      toast('Indica hora de inicio y fin válidas para agregar el bloque', 'error');
-      return;
-    }
-    if (toM(startVal) >= toM(endVal)) {
-      toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
-      return;
-    }
-    const candidateBlock = { start: startVal, end: endVal };
-    if (hasWeeklyBlockOverlap(blocks, candidateBlock)) {
-      toast('Este bloque se superpone con otro horario del mismo día', 'error');
-      return;
-    }
-    const candidate = cloneRules(source);
-    candidate.weekly[day].blocks.push(candidateBlock);
-    candidate.weekly[day].blocks.sort((a, b) => toM(a.start) - toM(b.start));
-    if (!state.rulesLoadedFromDb) {
-      state.rulesDraft = candidate;
-      render({ silent: true });
-      return;
-    }
-    await persistCandidateRules(candidate, 'Bloque horario guardado y confirmado');
-  }
+  });
+}
 
-  async function addAdminCountry() {
-    const selectEl = document.getElementById('admin-country-select');
-    const tz = String(selectEl?.value || '').trim();
-    if (!tz) {
-      toast('Selecciona un país para agregar', 'error');
-      return;
-    }
-    const entry = COUNTRY_CATALOG.find(c => c.tz === tz);
-    if (!entry) {
-      toast('El país seleccionado no es válido', 'error');
-      return;
-    }
-    const source = getEditableRules();
-    const res = addCountryToList(normalizeCountriesList(source.countries, MAX_COUNTRIES), entry, MAX_COUNTRIES);
-    if (!res.ok) {
-      toast(res.error, 'error');
-      return;
-    }
-    const candidate = cloneRules(source);
-    candidate.countries = res.countries;
-    if (!state.rulesLoadedFromDb) {
-      state.rulesDraft = candidate;
-      render({ silent: true });
-      return;
-    }
-    await persistCandidateRules(candidate, `${entry.name} guardado en los países habilitados`);
-  }
+// --- Ficha del Consultante ---
+function openFicha(id) {
+  const p = state.students.find(x => x.id === id);
+  if (!p) return;
+  const m = countryMeta(p.residenceTz);
+  const upcoming = state.appts
+    .filter(a => a.studentId === p.id && isFutureActive(a))
+    .sort((a, b) => new Date(a.start) - new Date(b.start));
 
-  function removeAdminCountry(tz) {
-    const source = getEditableRules();
-    const current = normalizeCountriesList(source.countries, MAX_COUNTRIES);
-    const entry = current.find(c => c.tz === tz);
-    if (!entry) return;
-    if (!state.rulesLoadedFromDb) {
-      const res = removeCountryFromList(current, tz);
-      if (!res.ok) { toast(res.error, 'error'); return; }
-      const draft = cloneRules(source);
-      draft.countries = res.countries;
-      state.rulesDraft = draft;
-      render({ silent: true });
-      return;
-    }
-    const usedCount = state.students.filter(s => s.residenceTz === tz).length;
-    const message = usedCount > 0
-      ? `Hay ${usedCount} ${usedCount === 1 ? 'consultante registrado' : 'consultantes registrados'} con residencia en ${entry.name}. Sus perfiles conservarán su horario, pero dejará de aparecer para nuevas selecciones. ¿Deseas quitarlo?`
-      : `¿Quitar a ${entry.name} de la lista de países habilitados?`;
-    confirmAction({
-      title: 'Quitar país',
-      message,
-      confirmLabel: 'Quitar',
-      danger: true,
-      onConfirm: async () => {
-        const res = removeCountryFromList(getActiveCountries(), tz);
-        if (!res.ok) {
-          toast(res.error, 'error');
-          return;
-        }
-        const candidate = cloneRules(state.rules);
-        candidate.countries = res.countries;
-        const saved = await persistCandidateRules(candidate, `${entry.name} quitado y confirmado`);
-        if (saved && state.compareTz === tz) {
-          state.compareTz = '';
-          saveUiPrefs();
-          render({ silent: true });
-        }
-      }
-    });
-  }
-
-  // --- Ficha del Consultante ---
-  function openFicha(id) {
-    const p = state.students.find(x => x.id === id);
-    if (!p) return;
-    const m = countryMeta(p.residenceTz);
-    const upcoming = state.appts
-      .filter(a => a.studentId === p.id && isFutureActive(a))
-      .sort((a, b) => new Date(a.start) - new Date(b.start));
-
-    openModal(`
+  openModal(`
     <div class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
         <div class="min-w-0">
@@ -2468,16 +2467,16 @@ async function handleDevQuickAdminLogin() {
           <span class="text-[11px] text-muted tabular">${upcoming.length} ${upcoming.length === 1 ? 'activa' : 'activas'}</span>
         </div>
         ${upcoming.length === 0
-        ? '<p class="text-xs text-muted">Sin encuentros futuros agendados.</p>'
-        : `<div class="space-y-1.5 max-h-32 overflow-y-auto text-xs">
+      ? '<p class="text-xs text-muted">Sin encuentros futuros agendados.</p>'
+      : `<div class="space-y-1.5 max-h-32 overflow-y-auto text-xs">
               ${upcoming.slice(0, 6).map(a => {
-          const pA = parts(a.start, ARG_TZ);
-          const pC = parts(a.start, p.residenceTz);
-          return `<div class="flex items-center justify-between gap-2 py-1 border-b border-hairline last:border-b-0 tabular">
+        const pA = parts(a.start, ARG_TZ);
+        const pC = parts(a.start, p.residenceTz);
+        return `<div class="flex items-center justify-between gap-2 py-1 border-b border-hairline last:border-b-0 tabular">
                   <span class="text-[#2E1A47] font-medium">${fmtDate(pA.date, ARG_TZ)} · ${pA.time} Arg</span>
                   <span class="text-muted text-[11px]">${p.residenceTz !== ARG_TZ ? `${pC.time} ${m.short}` : (a.modality === 'fija' ? `Fija ${a.recurrence}` : 'Suelta')}</span>
                 </div>`;
-        }).join('')}
+      }).join('')}
             </div>`}
       </div>
 
@@ -2504,175 +2503,175 @@ async function handleDevQuickAdminLogin() {
         <button onclick="saveAdminNotes('${id}')" class="mt-2.5 btn-subtle w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium">Guardar nota</button>
       </div>
     </div>`, { type: 'ficha', id });
-  }
-  async function saveAdminNotes(id) {
-    if (state.busy) return;
-    const p = state.students.find(x => x.id === id);
-    if (!p) { toast('No se encontró la ficha del consultante', 'error'); return; }
-    const notes = document.getElementById('ficha-notes').value;
+}
+async function saveAdminNotes(id) {
+  if (state.busy) return;
+  const p = state.students.find(x => x.id === id);
+  if (!p) { toast('No se encontró la ficha del consultante', 'error'); return; }
+  const notes = document.getElementById('ficha-notes').value;
 
-    state.busy = true;
-    try {
-      const fb = await getBackend();
-      await fb.saveStudentPrivateNotesDoc(id, notes);
-      // Confirmar actualización solo tras el guardado exitoso en la BD
-      p.notes = notes;
-      _adminNotesMap.set(id, notes);
-      render({ silent: true });
-      toast('Notas privadas guardadas y confirmadas', 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudieron guardar las notas'), 'error');
-    } finally {
-      state.busy = false;
-    }
+  state.busy = true;
+  try {
+    const fb = await getBackend();
+    await fb.saveStudentPrivateNotesDoc(id, notes);
+    // Confirmar actualización solo tras el guardado exitoso en la BD
+    p.notes = notes;
+    _adminNotesMap.set(id, notes);
+    render({ silent: true });
+    toast('Notas privadas guardadas y confirmadas', 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudieron guardar las notas'), 'error');
+  } finally {
+    state.busy = false;
   }
-  async function saveAdminStudentData(e, id) {
-    e.preventDefault();
-    if (state.busy) return;
-    if (state.session?.role !== 'admin') { toast('No tienes permisos para realizar esta acción', 'error'); return; }
-    const p = state.students.find(x => x.id === id);
-    if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
-    const email = document.getElementById('ficha-email').value.trim().toLowerCase();
-    const residenceTz = document.getElementById('ficha-tz').value;
-    if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
-    if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
+}
+async function saveAdminStudentData(e, id) {
+  e.preventDefault();
+  if (state.busy) return;
+  if (state.session?.role !== 'admin') { toast('No tienes permisos para realizar esta acción', 'error'); return; }
+  const p = state.students.find(x => x.id === id);
+  if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
+  const email = document.getElementById('ficha-email').value.trim().toLowerCase();
+  const residenceTz = document.getElementById('ficha-tz').value;
+  if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
+  if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
 
-    const rawSt = _adminRawStudents.find(x => x.id === id);
-    state.busy = true;
-    try {
+  const rawSt = _adminRawStudents.find(x => x.id === id);
+  state.busy = true;
+  try {
+    const fb = await getBackend();
+    await fb.updateStudentProfileDoc(id, { email, residenceTz });
+    // Confirmar actualización solo tras el guardado exitoso en la BD
+    p.email = email;
+    p.residenceTz = residenceTz;
+    if (rawSt) { rawSt.email = email; rawSt.residenceTz = residenceTz; }
+    openFicha(id);
+    render({ silent: true });
+    toast(`Datos de ${fullName(p)} guardados y confirmados (${countryMeta(p.residenceTz).short})`, 'success');
+  } catch (err) {
+    toast(formatBackendError(err, 'No se pudieron actualizar los datos del consultante'), 'error');
+  } finally {
+    state.busy = false;
+  }
+}
+function toggleAltaAlumno(id) {
+  const p = state.students.find(x => x.id === id);
+  if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
+  const goingAlta = p.processStatus === 'Activo';
+  confirmAction({
+    title: goingAlta ? 'Finalizar proceso (Alta)' : 'Reactivar proceso',
+    message: goingAlta
+      ? `¿Confirmas pasar a ${fullName(p)} a estado Alta?`
+      : `¿Confirmas reactivar el proceso de ${fullName(p)}?`,
+    confirmLabel: goingAlta ? 'Confirmar alta' : 'Reactivar',
+    onConfirm: async () => {
+      const nextStatus = goingAlta ? 'Alta' : 'Activo';
+      const rawSt = _adminRawStudents.find(x => x.id === id);
+
       const fb = await getBackend();
-      await fb.updateStudentProfileDoc(id, { email, residenceTz });
-      // Confirmar actualización solo tras el guardado exitoso en la BD
-      p.email = email;
-      p.residenceTz = residenceTz;
-      if (rawSt) { rawSt.email = email; rawSt.residenceTz = residenceTz; }
+      await fb.updateStudentStatusDoc(id, nextStatus);
+      // Confirmar cambio de estado solo tras el guardado exitoso en la BD
+      p.processStatus = nextStatus;
+      if (rawSt) rawSt.processStatus = nextStatus;
       openFicha(id);
       render({ silent: true });
-      toast(`Datos de ${fullName(p)} guardados y confirmados (${countryMeta(p.residenceTz).short})`, 'success');
-    } catch (err) {
-      toast(formatBackendError(err, 'No se pudieron actualizar los datos del consultante'), 'error');
-    } finally {
-      state.busy = false;
+      toast(goingAlta ? 'Proceso finalizado y confirmado (Alta)' : 'Proceso reactivado y confirmado', 'success');
     }
-  }
-  function toggleAltaAlumno(id) {
-    const p = state.students.find(x => x.id === id);
-    if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
-    const goingAlta = p.processStatus === 'Activo';
-    confirmAction({
-      title: goingAlta ? 'Finalizar proceso (Alta)' : 'Reactivar proceso',
-      message: goingAlta
-        ? `¿Confirmas pasar a ${fullName(p)} a estado Alta?`
-        : `¿Confirmas reactivar el proceso de ${fullName(p)}?`,
-      confirmLabel: goingAlta ? 'Confirmar alta' : 'Reactivar',
-      onConfirm: async () => {
-        const nextStatus = goingAlta ? 'Alta' : 'Activo';
-        const rawSt = _adminRawStudents.find(x => x.id === id);
+  });
+}
 
-        const fb = await getBackend();
-        await fb.updateStudentStatusDoc(id, nextStatus);
-        // Confirmar cambio de estado solo tras el guardado exitoso en la BD
-        p.processStatus = nextStatus;
-        if (rawSt) rawSt.processStatus = nextStatus;
-        openFicha(id);
-        render({ silent: true });
-        toast(goingAlta ? 'Proceso finalizado y confirmado (Alta)' : 'Proceso reactivado y confirmado', 'success');
-      }
-    });
-  }
+const MONTHS_ES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const WEEKDAYS_SHORT_ES = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
 
-  const MONTHS_ES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-  const WEEKDAYS_SHORT_ES = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
+let _ensureActiveChipVisible = false;
+let _scrollToSlotsAfterRender = false;
 
-  let _ensureActiveChipVisible = false;
-  let _scrollToSlotsAfterRender = false;
+function addMonthsToKey(monthKey, delta) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 
-  function addMonthsToKey(monthKey, delta) {
-    const [y, m] = monthKey.split('-').map(Number);
-    const d = new Date(Date.UTC(y, m - 1 + delta, 1));
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-  }
+function syncDateStripArrows(stripId) {
+  const el = document.getElementById(stripId);
+  if (!el || typeof document.querySelector !== 'function') return;
+  const prevBtn = document.querySelector(`[data-strip-prev="${stripId}"]`);
+  const nextBtn = document.querySelector(`[data-strip-next="${stripId}"]`);
+  const maxScroll = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
+  if (prevBtn) prevBtn.disabled = (el.scrollLeft || 0) <= 2;
+  if (nextBtn) nextBtn.disabled = (el.scrollLeft || 0) >= maxScroll - 2;
+}
 
-  function syncDateStripArrows(stripId) {
-    const el = document.getElementById(stripId);
-    if (!el || typeof document.querySelector !== 'function') return;
-    const prevBtn = document.querySelector(`[data-strip-prev="${stripId}"]`);
-    const nextBtn = document.querySelector(`[data-strip-next="${stripId}"]`);
-    const maxScroll = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
-    if (prevBtn) prevBtn.disabled = (el.scrollLeft || 0) <= 2;
-    if (nextBtn) nextBtn.disabled = (el.scrollLeft || 0) >= maxScroll - 2;
-  }
-
-  function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false } = {}) {
-    const run = () => {
-      const el = document.getElementById(stripId);
-      if (!el) return;
-      if (typeof restoreScroll === 'number') {
-        el.scrollLeft = restoreScroll;
-      }
-      if (ensureActive && typeof el.querySelector === 'function') {
-        const activeChip = el.querySelector('[data-date-chip-active="true"]');
-        if (activeChip && typeof activeChip.scrollIntoView === 'function') {
-          activeChip.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
-        }
-      }
-      syncDateStripArrows(stripId);
-    };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
-    else run();
-  }
-
-  function scrollDateStrip(stripId, dir) {
+function scheduleStripSync(stripId, { restoreScroll = null, ensureActive = false } = {}) {
+  const run = () => {
     const el = document.getElementById(stripId);
     if (!el) return;
-    const step = Math.max(160, Math.round((el.clientWidth || 300) * 0.75));
-    if (typeof el.scrollBy === 'function') {
-      el.scrollBy({ left: dir * step, behavior: 'smooth' });
-    } else {
-      el.scrollLeft = Math.max(0, (el.scrollLeft || 0) + dir * step);
+    if (typeof restoreScroll === 'number') {
+      el.scrollLeft = restoreScroll;
     }
-    setTimeout(() => syncDateStripArrows(stripId), 260);
+    if (ensureActive && typeof el.querySelector === 'function') {
+      const activeChip = el.querySelector('[data-date-chip-active="true"]');
+      if (activeChip && typeof activeChip.scrollIntoView === 'function') {
+        activeChip.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+      }
+    }
+    syncDateStripArrows(stripId);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+  else run();
+}
+
+function scrollDateStrip(stripId, dir) {
+  const el = document.getElementById(stripId);
+  if (!el) return;
+  const step = Math.max(160, Math.round((el.clientWidth || 300) * 0.75));
+  if (typeof el.scrollBy === 'function') {
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  } else {
+    el.scrollLeft = Math.max(0, (el.scrollLeft || 0) + dir * step);
   }
+  setTimeout(() => syncDateStripArrows(stripId), 260);
+}
 
-  function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, selectedDate, todayStr, tz }) {
-    const [year, month] = monthKey.split('-').map(Number);
-    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const firstDowUtc = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-    const leadingBlanks = (firstDowUtc + 6) % 7;
-    const canPrev = Boolean(minMonth && monthKey > minMonth);
-    const canNext = Boolean(maxMonth && monthKey < maxMonth);
+function buildCalendarMonthHTML({ monthKey, minMonth, maxMonth, byDate, selectedDate, todayStr, tz }) {
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const firstDowUtc = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const leadingBlanks = (firstDowUtc + 6) % 7;
+  const canPrev = Boolean(minMonth && monthKey > minMonth);
+  const canNext = Boolean(maxMonth && monthKey < maxMonth);
 
-    let monthAvailDays = 0;
-    const cells = [];
-    for (let i = 0; i < leadingBlanks; i++) {
-      cells.push('<div aria-hidden="true"></div>');
-    }
-    for (let day = 1; day <= daysInMonth; day++) {
-      const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-      const count = byDate[dateStr]?.length || 0;
-      const isSelected = dateStr === selectedDate;
-      const isToday = dateStr === todayStr;
+  let monthAvailDays = 0;
+  const cells = [];
+  for (let i = 0; i < leadingBlanks; i++) {
+    cells.push('<div aria-hidden="true"></div>');
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const count = byDate[dateStr]?.length || 0;
+    const isSelected = dateStr === selectedDate;
+    const isToday = dateStr === todayStr;
 
-      if (count > 0) {
-        monthAvailDays += 1;
-        const title = `${fmtDate(dateStr, tz, true)} · ${count} ${count === 1 ? 'horario disponible' : 'horarios disponibles'}`;
-        cells.push(`
+    if (count > 0) {
+      monthAvailDays += 1;
+      const title = `${fmtDate(dateStr, tz, true)} · ${count} ${count === 1 ? 'horario disponible' : 'horarios disponibles'}`;
+      cells.push(`
         <button type="button" onclick="selectCalendarDate('${dateStr}')" title="${escHtml(title)}" aria-label="${escHtml(title)}" aria-pressed="${isSelected ? 'true' : 'false'}"
           class="min-h-[42px] sm:min-h-[46px] rounded-xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.96] ${isSelected
-            ? 'btn-primary border-transparent shadow-[0_6px_14px_-8px_rgba(109,59,158,0.65)]'
-            : `bg-white border-[#E6D9F0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47] ${isToday ? 'ring-1 ring-[#D46250]/70' : ''}`}">
+          ? 'btn-primary border-transparent shadow-[0_6px_14px_-8px_rgba(109,59,158,0.65)]'
+          : `bg-white border-[#E6D9F0] hover:border-[#9B6BCE] hover:bg-[#FAF6FD] text-[#2E1A47] ${isToday ? 'ring-1 ring-[#D46250]/70' : ''}`}">
           <span class="text-xs sm:text-[13px] font-semibold tabular leading-none">${day}</span>
           <span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white/90' : 'bg-[#7D4EB0]'}"></span>
         </button>`);
-      } else {
-        cells.push(`
+    } else {
+      cells.push(`
         <div aria-disabled="true" class="min-h-[42px] sm:min-h-[46px] rounded-xl flex flex-col items-center justify-center text-xs tabular select-none ${isToday ? 'text-[#A08EB0] font-medium ring-1 ring-[#E6D9F0]' : 'text-[#C6BAD1]'}">
           ${day}
         </div>`);
-      }
     }
+  }
 
-    return `
+  return `
     <div class="mt-3 p-3.5 sm:p-4 rounded-2xl bg-[#FAF7FC] border border-hairline">
       <div class="flex items-center justify-between gap-2 mb-3">
         <button type="button" ${canPrev ? '' : 'disabled'} onclick="shiftCalendarMonth(-1)" aria-label="Mes anterior"
@@ -2701,133 +2700,133 @@ async function handleDevQuickAdminLogin() {
         <span>Toca un día para abrir sus horarios</span>
       </div>
     </div>`;
-  }
+}
 
-  // --- Helpers de navegación / estado UI ---
-  let _animateMobileAuthDrawer = false;
-  function setAuthTab(tab) {
+// --- Helpers de navegación / estado UI ---
+let _animateMobileAuthDrawer = false;
+function setAuthTab(tab) {
+  state.authTab = tab;
+  state.showAdminLogin = false;
+  state.showAdminRecovery = false;
+  saveUiPrefs();
+  render({ silent: state.mobileAuthOpen });
+}
+function toggleAdminLogin(show) {
+  state.showAdminLogin = Boolean(show);
+  state.showAdminRecovery = false;
+  state.adminRecoveryEmail = ADMIN_EMAIL;
+  render({ silent: state.mobileAuthOpen });
+}
+function toggleAdminRecovery(show) {
+  state.showAdminRecovery = Boolean(show);
+  if (state.showAdminRecovery) {
+    const typed = (document.getElementById('adm-email')?.value || state.adminEmail || '').trim().toLowerCase();
+    state.adminRecoveryEmail = isValidEmail(typed) ? typed : (state.adminRecoveryEmail || ADMIN_EMAIL);
+  }
+  render({ silent: true });
+}
+function openAdminRecovery() {
+  toggleAdminRecovery(true);
+}
+function setAdminRecoveryEmail(val) {
+  state.adminRecoveryEmail = val;
+}
+function openMobileAuthPanel(tab) {
+  if (tab === 'login' || tab === 'register') {
     state.authTab = tab;
     state.showAdminLogin = false;
-    state.showAdminRecovery = false;
     saveUiPrefs();
-    render({ silent: state.mobileAuthOpen });
   }
-  function toggleAdminLogin(show) {
-    state.showAdminLogin = Boolean(show);
-    state.showAdminRecovery = false;
-    state.adminRecoveryEmail = ADMIN_EMAIL;
-    render({ silent: state.mobileAuthOpen });
+  _animateMobileAuthDrawer = !state.mobileAuthOpen;
+  state.mobileAuthOpen = true;
+  render({ silent: true });
+}
+function closeMobileAuthPanel() {
+  if (!state.mobileAuthOpen) return;
+  state.mobileAuthOpen = false;
+  render({ silent: true });
+}
+function toggleMobileAuthPanel() {
+  if (state.mobileAuthOpen) closeMobileAuthPanel();
+  else openMobileAuthPanel();
+}
+function setStudentTab(tab) {
+  state.studentTab = tab;
+  state.bookingSlot = null;
+  state.receipt = null;
+  saveUiPrefs();
+  render();
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+}
+function setAdminTab(tab) {
+  state.adminTab = tab;
+  saveUiPrefs();
+  render();
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+}
+function setSelectedDate(d) {
+  state.selectedDate = d;
+  if (d) state.calendarMonth = d.slice(0, 7);
+  render({ silent: true });
+}
+function toggleShowAllDates() {
+  state.showAllDates = !state.showAllDates;
+  if (state.showAllDates && state.selectedDate) {
+    state.calendarMonth = state.selectedDate.slice(0, 7);
+  } else if (!state.showAllDates) {
+    _ensureActiveChipVisible = true;
   }
-  function toggleAdminRecovery(show) {
-    state.showAdminRecovery = Boolean(show);
-    if (state.showAdminRecovery) {
-      const typed = (document.getElementById('adm-email')?.value || state.adminEmail || '').trim().toLowerCase();
-      state.adminRecoveryEmail = isValidEmail(typed) ? typed : (state.adminRecoveryEmail || ADMIN_EMAIL);
-    }
-    render({ silent: true });
-  }
-  function openAdminRecovery() {
-    toggleAdminRecovery(true);
-  }
-  function setAdminRecoveryEmail(val) {
-    state.adminRecoveryEmail = val;
-  }
-  function openMobileAuthPanel(tab) {
-    if (tab === 'login' || tab === 'register') {
-      state.authTab = tab;
-      state.showAdminLogin = false;
-      saveUiPrefs();
-    }
-    _animateMobileAuthDrawer = !state.mobileAuthOpen;
-    state.mobileAuthOpen = true;
-    render({ silent: true });
-  }
-  function closeMobileAuthPanel() {
-    if (!state.mobileAuthOpen) return;
-    state.mobileAuthOpen = false;
-    render({ silent: true });
-  }
-  function toggleMobileAuthPanel() {
-    if (state.mobileAuthOpen) closeMobileAuthPanel();
-    else openMobileAuthPanel();
-  }
-  function setStudentTab(tab) {
-    state.studentTab = tab;
-    state.bookingSlot = null;
-    state.receipt = null;
-    saveUiPrefs();
-    render();
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
-  }
-  function setAdminTab(tab) {
-    state.adminTab = tab;
-    saveUiPrefs();
-    render();
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
-  }
-  function setSelectedDate(d) {
-    state.selectedDate = d;
-    if (d) state.calendarMonth = d.slice(0, 7);
-    render({ silent: true });
-  }
-  function toggleShowAllDates() {
-    state.showAllDates = !state.showAllDates;
-    if (state.showAllDates && state.selectedDate) {
-      state.calendarMonth = state.selectedDate.slice(0, 7);
-    } else if (!state.showAllDates) {
-      _ensureActiveChipVisible = true;
-    }
-    render({ silent: true });
-  }
-  function shiftCalendarMonth(delta) {
-    const base = state.calendarMonth || (state.selectedDate ? state.selectedDate.slice(0, 7) : parts(new Date(), state.viewTz).date.slice(0, 7));
-    state.calendarMonth = addMonthsToKey(base, delta);
-    render({ silent: true });
-  }
-  function selectCalendarDate(d) {
-    state.selectedDate = d;
-    if (d) state.calendarMonth = d.slice(0, 7);
-    _scrollToSlotsAfterRender = true;
-    render({ silent: true });
-  }
-  function selectBookingSlot(start, end) { state.bookingSlot = { start, end }; state.bookingMod = 'suelta'; state.bookingNote = ''; render(); }
-  function clearBookingSlot() { state.bookingSlot = null; render(); }
-  function clearReceipt() { state.receipt = null; render(); }
-  function setAdminDay(d) { state.adminDay = d; saveUiPrefs(); render(); }
-  function shiftAdminDay(delta) { state.adminDay = addDays(state.adminDay, delta, ARG_TZ); saveUiPrefs(); render(); }
-  function goToTodayAdmin() { state.adminDay = parts(new Date(), ARG_TZ).date; saveUiPrefs(); render(); }
-  function setCompareTz(tz) { state.compareTz = tz; saveUiPrefs(); render(); toast(tz ? 'Comparando con ' + countryMeta(tz).short : 'Solo Argentina'); }
-  function setPatientSearch(val) {
-    state.patientSearch = val;
-    const grid = document.getElementById('admin-patients-grid');
-    const countEl = document.getElementById('admin-patients-count');
-    if (grid) {
-      const filtered = filterStudentsList(state.students, {
-        query: state.patientSearch,
-        countries: getActiveCountries()
-      });
-      grid.innerHTML = renderAdminPatientsCardsHTML(filtered);
-      if (countEl) countEl.textContent = `${filtered.length} de ${state.students.length}`;
-    } else {
-      render();
-    }
-  }
-  async function copyAdminDaySummary() {
-    const text = buildDailyAgendaSummaryText({
-      dateStr: state.adminDay,
-      appts: state.appts,
-      students: state.students,
+  render({ silent: true });
+}
+function shiftCalendarMonth(delta) {
+  const base = state.calendarMonth || (state.selectedDate ? state.selectedDate.slice(0, 7) : parts(new Date(), state.viewTz).date.slice(0, 7));
+  state.calendarMonth = addMonthsToKey(base, delta);
+  render({ silent: true });
+}
+function selectCalendarDate(d) {
+  state.selectedDate = d;
+  if (d) state.calendarMonth = d.slice(0, 7);
+  _scrollToSlotsAfterRender = true;
+  render({ silent: true });
+}
+function selectBookingSlot(start, end) { state.bookingSlot = { start, end }; state.bookingMod = 'suelta'; state.bookingNote = ''; render(); }
+function clearBookingSlot() { state.bookingSlot = null; render(); }
+function clearReceipt() { state.receipt = null; render(); }
+function setAdminDay(d) { state.adminDay = d; saveUiPrefs(); render(); }
+function shiftAdminDay(delta) { state.adminDay = addDays(state.adminDay, delta, ARG_TZ); saveUiPrefs(); render(); }
+function goToTodayAdmin() { state.adminDay = parts(new Date(), ARG_TZ).date; saveUiPrefs(); render(); }
+function setCompareTz(tz) { state.compareTz = tz; saveUiPrefs(); render(); toast(tz ? 'Comparando con ' + countryMeta(tz).short : 'Solo Argentina'); }
+function setPatientSearch(val) {
+  state.patientSearch = val;
+  const grid = document.getElementById('admin-patients-grid');
+  const countEl = document.getElementById('admin-patients-count');
+  if (grid) {
+    const filtered = filterStudentsList(state.students, {
+      query: state.patientSearch,
       countries: getActiveCountries()
     });
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        toast('Resumen del día copiado al portapapeles', 'success');
-      } else {
-        throw new Error('no-clipboard');
-      }
-    } catch {
-      openModal(`
+    grid.innerHTML = renderAdminPatientsCardsHTML(filtered);
+    if (countEl) countEl.textContent = `${filtered.length} de ${state.students.length}`;
+  } else {
+    render();
+  }
+}
+async function copyAdminDaySummary() {
+  const text = buildDailyAgendaSummaryText({
+    dateStr: state.adminDay,
+    appts: state.appts,
+    students: state.students,
+    countries: getActiveCountries()
+  });
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast('Resumen del día copiado al portapapeles', 'success');
+    } else {
+      throw new Error('no-clipboard');
+    }
+  } catch {
+    openModal(`
       <div class="p-6">
         <div class="flex justify-between items-start gap-3">
           <h3 class="serif text-2xl text-[#2E1A47]">Resumen del día</h3>
@@ -2835,38 +2834,38 @@ async function handleDevQuickAdminLogin() {
         </div>
         <textarea readonly rows="8" class="field w-full mt-4 p-3 rounded-xl text-xs font-mono leading-relaxed">${escHtml(text)}</textarea>
       </div>`, { type: 'copySummary' });
-    }
   }
-  function goToAuth(tab) {
-    state.authTab = tab;
-    state.showAdminLogin = false;
-    saveUiPrefs();
-    const isMobileViewport = typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024;
-    if (isMobileViewport) {
-      _animateMobileAuthDrawer = !state.mobileAuthOpen;
-      state.mobileAuthOpen = true;
-      render({ silent: true });
-      return;
-    }
-    render();
-    const el = document.getElementById('auth-panel');
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function goToAuth(tab) {
+  state.authTab = tab;
+  state.showAdminLogin = false;
+  saveUiPrefs();
+  const isMobileViewport = typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1024;
+  if (isMobileViewport) {
+    _animateMobileAuthDrawer = !state.mobileAuthOpen;
+    state.mobileAuthOpen = true;
+    render({ silent: true });
+    return;
   }
+  render();
+  const el = document.getElementById('auth-panel');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
-  // =========================================================
-  // RENDERIZADO
-  // =========================================================
-  let _renderSilent = false;
-  const viewAnimClass = () => (_renderSilent ? '' : ' animate-in');
+// =========================================================
+// RENDERIZADO
+// =========================================================
+let _renderSilent = false;
+const viewAnimClass = () => (_renderSilent ? '' : ' animate-in');
 
-  function hasMobileBottomNav() {
-    return Boolean(!state.loading && (state.session?.role === 'student' || state.session?.role === 'admin'));
-  }
+function hasMobileBottomNav() {
+  return Boolean(!state.loading && (state.session?.role === 'student' || state.session?.role === 'admin'));
+}
 
-  function getMobileBottomNavHTML() {
-    if (!hasMobileBottomNav()) return '';
+function getMobileBottomNavHTML() {
+  if (!hasMobileBottomNav()) return '';
 
-    const renderItem = ({ label, icon, active, onClick, badge = 0, ariaLabel = '' }) => `
+  const renderItem = ({ label, icon, active, onClick, badge = 0, ariaLabel = '' }) => `
     <button type="button" onclick="${onClick}" ${active ? 'aria-current="page"' : ''} ${ariaLabel ? `aria-label="${escHtml(ariaLabel)}"` : ''}
       class="min-h-[52px] px-2 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition active:scale-[0.97] ${active ? 'bg-[#F5EFF9] text-[#5B2E87] border-[#E2D3EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border-transparent'}">
       <span class="relative inline-flex items-center justify-center">
@@ -2876,59 +2875,59 @@ async function handleDevQuickAdminLogin() {
       <span class="text-[11px] leading-none truncate max-w-full ${active ? 'font-semibold' : 'font-medium'}">${label}</span>
     </button>`;
 
-    let itemsHTML = '';
-    if (state.session.role === 'student') {
-      const st = currentStudent();
-      const futureCount = st
-        ? state.appts.filter(a => a.studentId === st.id && isFutureActive(a)).length
-        : 0;
-      const activeTab = state.receipt ? 'book' : state.studentTab;
-      itemsHTML = [
-        renderItem({ label: 'Reservar', icon: ICON.navCalendar, active: activeTab === 'book', onClick: "setStudentTab('book')" }),
-        renderItem({ label: 'Mis turnos', icon: ICON.navAppointments, active: activeTab === 'my', onClick: "setStudentTab('my')", badge: futureCount, ariaLabel: `Mis turnos (${futureCount})` }),
-        renderItem({ label: 'Mi perfil', icon: ICON.navUser, active: activeTab === 'profile', onClick: "setStudentTab('profile')" })
-      ].join('');
-    } else {
-      itemsHTML = [
-        renderItem({ label: 'Agenda', icon: ICON.navCalendar, active: state.adminTab === 'agenda', onClick: "setAdminTab('agenda')" }),
-        renderItem({ label: 'Consultantes', icon: ICON.navUsers, active: state.adminTab === 'patients', onClick: "setAdminTab('patients')" }),
-        renderItem({ label: 'Horarios', icon: ICON.navSliders, active: state.adminTab === 'settings', onClick: "setAdminTab('settings')" })
-      ].join('');
-    }
+  let itemsHTML = '';
+  if (state.session.role === 'student') {
+    const st = currentStudent();
+    const futureCount = st
+      ? state.appts.filter(a => a.studentId === st.id && isFutureActive(a)).length
+      : 0;
+    const activeTab = state.receipt ? 'book' : state.studentTab;
+    itemsHTML = [
+      renderItem({ label: 'Reservar', icon: ICON.navCalendar, active: activeTab === 'book', onClick: "setStudentTab('book')" }),
+      renderItem({ label: 'Mis turnos', icon: ICON.navAppointments, active: activeTab === 'my', onClick: "setStudentTab('my')", badge: futureCount, ariaLabel: `Mis turnos (${futureCount})` }),
+      renderItem({ label: 'Mi perfil', icon: ICON.navUser, active: activeTab === 'profile', onClick: "setStudentTab('profile')" })
+    ].join('');
+  } else {
+    itemsHTML = [
+      renderItem({ label: 'Agenda', icon: ICON.navCalendar, active: state.adminTab === 'agenda', onClick: "setAdminTab('agenda')" }),
+      renderItem({ label: 'Consultantes', icon: ICON.navUsers, active: state.adminTab === 'patients', onClick: "setAdminTab('patients')" }),
+      renderItem({ label: 'Horarios', icon: ICON.navSliders, active: state.adminTab === 'settings', onClick: "setAdminTab('settings')" })
+    ].join('');
+  }
 
-    return `
+  return `
     <nav id="mobile-bottom-nav" aria-label="Navegación principal"
       class="mobile-bottom-nav sm:hidden fixed bottom-0 inset-x-0 z-30 bg-[#FCF9FB]/95 backdrop-blur-md border-t border-hairline">
       <div class="max-w-lg mx-auto grid grid-cols-3 gap-1.5 px-2.5 py-1.5">
         ${itemsHTML}
       </div>
     </nav>`;
-  }
+}
 
-  function render(options = {}) {
-    _renderSilent = Boolean(options?.silent);
-    try {
-      syncWhatsAppFloat();
-      document.body?.classList?.toggle('has-mobile-nav', hasMobileBottomNav());
-      document.body?.classList?.toggle('mobile-auth-open', Boolean(!state.loading && !state.session && state.mobileAuthOpen));
+function render(options = {}) {
+  _renderSilent = Boolean(options?.silent);
+  try {
+    syncWhatsAppFloat();
+    document.body?.classList?.toggle('has-mobile-nav', hasMobileBottomNav());
+    document.body?.classList?.toggle('mobile-auth-open', Boolean(!state.loading && !state.session && state.mobileAuthOpen));
 
-      if (state.loading) {
-        document.getElementById('app').innerHTML = `
+    if (state.loading) {
+      document.getElementById('app').innerHTML = `
         <div class="min-h-screen flex flex-col items-center justify-center px-4 text-center animate-in">
           <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="112" height="112" class="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-contain mb-4 drop-shadow-[0_4px_14px_rgba(46,26,71,0.08)]" />
           <p class="serif text-xl text-[#2E1A47]">Cargando tu espacio...</p>
           <p class="text-xs text-muted mt-1">Preparando tu agenda</p>
         </div>`;
-        return;
-      }
+      return;
+    }
 
-      if (!state.session) { renderLanding(); return; }
+    if (!state.session) { renderLanding(); return; }
 
-      if (state.session.role === 'orphan') {
-        const label = isSyntheticDniEmail(state.session.email)
-          ? 'este DNI'
-          : `<strong>${escHtml(state.session.email)}</strong>`;
-        document.getElementById('app').innerHTML = `
+    if (state.session.role === 'orphan') {
+      const label = isSyntheticDniEmail(state.session.email)
+        ? 'este DNI'
+        : `<strong>${escHtml(state.session.email)}</strong>`;
+      document.getElementById('app').innerHTML = `
         <div class="min-h-screen flex items-center justify-center px-4">
           <div class="max-w-md w-full surface rounded-3xl p-7 text-center">
             <img src="/images/logo.png" alt="Flavia Intorre · Bienestar Integral" width="80" height="80" class="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-contain mx-auto drop-shadow-[0_2px_8px_rgba(46,26,71,0.06)]" />
@@ -2939,14 +2938,14 @@ async function handleDevQuickAdminLogin() {
             <button onclick="logout()" class="btn-primary w-full min-h-[44px] py-2.5 rounded-xl text-xs font-medium mt-5">Cerrar sesión</button>
           </div>
         </div>`;
-        return;
-      }
+      return;
+    }
 
-      const prevStripEl = document.getElementById('student-date-strip');
-      const prevStripScroll = prevStripEl ? (prevStripEl.scrollLeft || 0) : null;
+    const prevStripEl = document.getElementById('student-date-strip');
+    const prevStripScroll = prevStripEl ? (prevStripEl.scrollLeft || 0) : null;
 
-      const st = currentStudent();
-      document.getElementById('app').innerHTML = `
+    const st = currentStudent();
+    document.getElementById('app').innerHTML = `
       <header class="bg-[#FCF9FB]/85 backdrop-blur-md border-b border-hairline sticky top-0 z-30">
         <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
@@ -2970,36 +2969,36 @@ async function handleDevQuickAdminLogin() {
       <main class="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-9${viewAnimClass()}">${state.session.role === 'student' ? getStudentHTML() : getAdminHTML()}</main>
       ${getMobileBottomNavHTML()}`;
 
-      const ensureActive = _ensureActiveChipVisible;
-      _ensureActiveChipVisible = false;
-      scheduleStripSync('student-date-strip', {
-        restoreScroll: ensureActive ? null : prevStripScroll,
-        ensureActive
-      });
+    const ensureActive = _ensureActiveChipVisible;
+    _ensureActiveChipVisible = false;
+    scheduleStripSync('student-date-strip', {
+      restoreScroll: ensureActive ? null : prevStripScroll,
+      ensureActive
+    });
 
-      if (_scrollToSlotsAfterRender) {
-        _scrollToSlotsAfterRender = false;
-        const slotsEl = document.getElementById('student-day-slots');
-        if (slotsEl && typeof slotsEl.scrollIntoView === 'function') {
-          slotsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+    if (_scrollToSlotsAfterRender) {
+      _scrollToSlotsAfterRender = false;
+      const slotsEl = document.getElementById('student-day-slots');
+      if (slotsEl && typeof slotsEl.scrollIntoView === 'function') {
+        slotsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
-    } finally {
-      _renderSilent = false;
     }
+  } finally {
+    _renderSilent = false;
   }
+}
 
-  function renderLanding() {
-    const activeCountries = getActiveCountries();
-    const defaultRegTz = state.regDraft?.residenceTz
-      || (activeCountries.some(c => c.tz === detectedTz) ? detectedTz : '');
-    const draft = state.regDraft || {};
-    const todayDateStr = parts(new Date(), ARG_TZ).date;
-    const animateDrawer = _animateMobileAuthDrawer;
-    _animateMobileAuthDrawer = false;
-    const hasDbRules = state.rulesLoadedFromDb;
+function renderLanding() {
+  const activeCountries = getActiveCountries();
+  const defaultRegTz = state.regDraft?.residenceTz
+    || (activeCountries.some(c => c.tz === detectedTz) ? detectedTz : '');
+  const draft = state.regDraft || {};
+  const todayDateStr = parts(new Date(), ARG_TZ).date;
+  const animateDrawer = _animateMobileAuthDrawer;
+  _animateMobileAuthDrawer = false;
+  const hasDbRules = state.rulesLoadedFromDb;
 
-    document.getElementById('app').innerHTML = `
+  document.getElementById('app').innerHTML = `
     <header class="bg-[#FCF9FB]/85 backdrop-blur-md border-b border-hairline sticky top-0 z-30">
       <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
@@ -3076,8 +3075,8 @@ async function handleDevQuickAdminLogin() {
       <div id="auth-drawer-backdrop"
         onclick="if (event.target.id === 'auth-drawer-backdrop') closeMobileAuthPanel()"
         class="${state.mobileAuthOpen
-        ? 'fixed inset-0 z-50 flex justify-end bg-[#2E1A47]/35 backdrop-blur-[3px]'
-        : 'hidden'} lg:block lg:col-span-5 lg:sticky lg:top-24 lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none">
+      ? 'fixed inset-0 z-50 flex justify-end bg-[#2E1A47]/35 backdrop-blur-[3px]'
+      : 'hidden'} lg:block lg:col-span-5 lg:sticky lg:top-24 lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none">
         <aside id="auth-panel"
           class="scroll-mt-24 surface w-[min(92vw,400px)] lg:w-auto h-full lg:h-auto max-h-[100dvh] lg:max-h-none overflow-y-auto lg:overflow-visible overscroll-contain rounded-l-3xl rounded-r-none lg:rounded-3xl p-5 sm:p-7 lg:p-8 safe-pb lg:pb-8 ${animateDrawer ? 'animate-drawer-right' : ''}">
           <!-- Encabezado de cierre solo mobile -->
@@ -3093,7 +3092,6 @@ async function handleDevQuickAdminLogin() {
               class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
           </div>
 
-          ${state.showAdminLogin ? `
           ${state.showAdminLogin ? (state.showAdminRecovery ? `
             <button type="button" onclick="toggleAdminRecovery(false)" class="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[32px] text-xs text-[#6D3B9E] hover:text-[#4C2474] font-medium mb-4 transition">
               ${ICON.arrowLeft}<span>Volver al ingreso</span>
@@ -3116,22 +3114,18 @@ async function handleDevQuickAdminLogin() {
             <p class="text-xs text-muted mt-1">Panel exclusivo para la Lic. Flavia.</p>
             <form onsubmit="handleAdminLogin(event)" class="mt-5 space-y-4">
               <div>
-                <label for="adm-email" class="block text-xs font-medium text-secondary mb-1.5">Mail</label>
-                <input id="adm-email" type="email" autocomplete="email" required value="${escHtml(state.adminEmail || '')}" placeholder="flavia@email.com" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
                 <label for="adm-email" class="block text-xs font-medium text-secondary mb-1.5">${ADMIN_DNI ? 'DNI o Mail' : 'Mail'}</label>
                 <input id="adm-email" type="${ADMIN_DNI ? 'text' : 'email'}" autocomplete="username" required value="${escHtml(state.adminEmail || '')}" placeholder="${ADMIN_DNI ? 'Ej. 23939605' : 'flavia@email.com'}" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm tabular" />
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1.5">
                   <label for="adm-pass" class="block text-xs font-medium text-secondary">Contraseña</label>
-                  <button type="button" onclick="handleForgotPassword()" class="text-[11px] text-[#6D3B9E] hover:underline font-medium">¿Olvidaste tu contraseña?</button>
                   <button type="button" onclick="openAdminRecovery()" class="text-[11px] text-[#6D3B9E] hover:underline font-medium">¿Olvidaste tu contraseña?</button>
                 </div>
                 <input id="adm-pass" type="password" autocomplete="current-password" minlength="6" required placeholder="••••••••" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
               </div>
               <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 disabled:opacity-60">${state.busy ? 'Ingresando...' : 'Ingresar al panel'}</button>
             </form>
-          ` : `
           `) : `
             <div role="tablist" aria-label="Tipo de acceso" class="grid grid-cols-2 p-1 rounded-xl bg-[#F6F0FA] border border-[#E8DCF1] mb-6">
               <button type="button" role="tab" aria-selected="${state.authTab === 'login' ? 'true' : 'false'}" onclick="setAuthTab('login')" class="min-h-[40px] sm:min-h-[38px] py-2 text-xs font-medium rounded-lg transition ${state.authTab === 'login' ? 'bg-white text-[#5B2E87] border border-[#E2D3EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}">Ingresar</button>
@@ -3185,9 +3179,9 @@ async function handleDevQuickAdminLogin() {
               </button>
             </div>
           `}
-        </aside >
-      </div >
-    </main > `;
+        </aside>
+      </div>
+    </main>`;
 }
 
 function getStudentHTML() {
@@ -3210,7 +3204,7 @@ function getStudentHTML() {
     const a = state.receipt, cm = countryMeta(a.tz), pC = parts(a.start, a.tz), pA = parts(a.start, ARG_TZ);
     const seriesCount = getSeriesActiveCount(a);
     return `
-    < div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8 text-center${viewAnimClass()}" >
+      <div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8 text-center${viewAnimClass()}">
         <div class="w-11 h-11 rounded-full monogram flex items-center justify-center mx-auto">
           ${ICON.check}
         </div>
@@ -3224,28 +3218,28 @@ function getStudentHTML() {
           <div class="pt-3 mt-3 border-t border-[#E8DDF1] text-xs text-muted tabular">Referencia Argentina: <span class="text-[#2E1A47] font-medium">${pA.time} hs</span> (${fmtDate(pA.date, ARG_TZ)})</div>
         </div>
 
-        ${ getRemindersPanelHTML(a) }
+        ${getRemindersPanelHTML(a)}
 
-  <div class="flex flex-col-reverse sm:flex-row gap-2.5 mt-6">
-    <button onclick="openCambiarTurno('${a.id}','student')" class="btn-ghost bg-white w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Cambiar turno</button>
-    <button onclick="clearReceipt()" class="btn-primary w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Volver a la agenda</button>
-  </div>
-      </div > `;
+        <div class="flex flex-col-reverse sm:flex-row gap-2.5 mt-6">
+          <button onclick="openCambiarTurno('${a.id}','student')" class="btn-ghost bg-white w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Cambiar turno</button>
+          <button onclick="clearReceipt()" class="btn-primary w-full sm:flex-1 min-h-[44px] py-2.5 rounded-xl text-xs font-medium">Volver a la agenda</button>
+        </div>
+      </div>`;
   }
 
   const nav = `
-    < nav aria - label="Secciones" class="hidden sm:grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#F5EFF9] border border-[#E7DAF0] mb-8 max-w-md mx-auto" >
+    <nav aria-label="Secciones" class="hidden sm:grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#F5EFF9] border border-[#E7DAF0] mb-8 max-w-md mx-auto">
       <button onclick="setStudentTab('book')" class="min-h-[38px] px-2 py-2 rounded-xl text-xs font-medium transition text-center ${state.studentTab === 'book' ? 'bg-white text-[#5B2E87] border border-[#E1D1EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}">Reservar</button>
       <button onclick="setStudentTab('my')" class="min-h-[38px] px-2 py-2 rounded-xl text-xs font-medium transition text-center inline-flex items-center justify-center gap-1.5 ${state.studentTab === 'my' ? 'bg-white text-[#5B2E87] border border-[#E1D1EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}">
         <span>Mis turnos</span>
         <span class="tabular text-[10px] px-1.5 py-0.5 rounded-full ${state.studentTab === 'my' ? 'bg-[#FFF2EE] text-[#C8533F]' : 'bg-white/70 text-muted'}">${futureMy.length}</span>
       </button>
       <button onclick="setStudentTab('profile')" class="min-h-[38px] px-2 py-2 rounded-xl text-xs font-medium transition text-center ${state.studentTab === 'profile' ? 'bg-white text-[#5B2E87] border border-[#E1D1EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}">Mi perfil</button>
-    </nav > `;
+    </nav>`;
 
   if (state.studentTab === 'profile') {
     return nav + `
-    < div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8${viewAnimClass()}" >
+      <div class="max-w-lg mx-auto surface rounded-2xl sm:rounded-3xl p-6 sm:p-8${viewAnimClass()}">
         <div>
           <h2 class="serif text-2xl text-[#2E1A47]">Mi perfil</h2>
           <p class="text-xs text-muted mt-1">Tu país de residencia ajusta automáticamente la agenda.</p>
@@ -3271,7 +3265,7 @@ function getStudentHTML() {
           </div>
           <button type="submit" ${state.busy ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl text-sm font-medium mt-1 disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar cambios'}</button>
         </form>
-      </div > `;
+      </div>`;
   }
 
   if (state.studentTab === 'my') {
@@ -3288,27 +3282,26 @@ function getStudentHTML() {
       const isLockedSoon = !isCancelled && !isPast && hasMinHours && hoursUntil < state.rules.minHours;
 
       return `
-    < div class="${isMuted ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]' : 'surface'} rounded-2xl p-5 sm:p-6" >
-      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        <div class="min-w-0">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-neutral'}">${a.modality === 'fija' ? `Fija · ${a.recurrence}` : 'Suelta'}</span>
-            ${a.isLastSession ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-plum'}">Última sesión</span>` : ''}
-          </div>
-          <div class="text-xl font-semibold mt-3 tabular ${isMuted ? 'text-[#8E8E98]' : 'text-[#2E1A47]'}">${pC.time} hs <span class="text-xs font-normal ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">· ${viewMeta.short}</span></div>
-          <div class="text-sm mt-0.5 ${isMuted ? 'text-[#8E8E98]' : 'text-secondary'}">${fmtDate(pC.date, effectiveViewTz, true)}</div>
-          <div class="text-xs mt-1.5 tabular ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})</div>
-        </div>
+        <div class="${isMuted ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]' : 'surface'} rounded-2xl p-5 sm:p-6">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-neutral'}">${a.modality === 'fija' ? `Fija · ${a.recurrence}` : 'Suelta'}</span>
+                ${a.isLastSession ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full border ${isMuted ? 'bg-[#ECECEF] border-[#DFDFE3] text-[#8E8E98]' : 'tint-plum'}">Última sesión</span>` : ''}
+              </div>
+              <div class="text-xl font-semibold mt-3 tabular ${isMuted ? 'text-[#8E8E98]' : 'text-[#2E1A47]'}">${pC.time} hs <span class="text-xs font-normal ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">· ${viewMeta.short}</span></div>
+              <div class="text-sm mt-0.5 ${isMuted ? 'text-[#8E8E98]' : 'text-secondary'}">${fmtDate(pC.date, effectiveViewTz, true)}</div>
+              <div class="text-xs mt-1.5 tabular ${isMuted ? 'text-[#A1A1AA]' : 'text-muted'}">Argentina: ${pA.time} hs (${fmtDate(pA.date, ARG_TZ)})</div>
+            </div>
 
-        ${!isCancelled && !isPast ? `
+            ${!isCancelled && !isPast ? `
               <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
                 <button ${!canModify ? 'disabled' : ''} onclick="openCambiarTurno('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#E2D3EE] bg-white hover:bg-[#FAF6FD] hover:border-[#B895DA] text-[#5B2E87]' : 'border-[#E4E4E7] bg-[#F4F4F6] text-[#A1A1AA] cursor-not-allowed'}">Cambiar</button>
                 <button ${!canModify ? 'disabled' : ''} onclick="openCancelFlow('${a.id}','student')" class="min-h-[38px] px-3.5 py-2 rounded-xl border text-xs font-medium text-center transition ${canModify ? 'border-[#F2CAC2] bg-white text-[#B84747] hover:bg-[#FFF5F4] hover:border-[#E28D80]' : 'border-[#E4E4E7] bg-[#F4F4F6] text-[#A1A1AA] cursor-not-allowed'}">Cancelar</button>
               </div>` : ''}
-      </div>
+          </div>
 
-          ${
-    !isCancelled && !isPast ? `
+          ${!isCancelled && !isPast ? `
             <div class="mt-4 pt-3.5 border-t border-hairline flex flex-wrap items-center gap-2">
               ${hasWa ? `
               <a href="${escHtml(buildWhatsAppReminderUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo WhatsApp con tu recordatorio para Flavia')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#F5F5F6] border border-[#E4E4E7] text-xs font-medium text-[#52525B] hover:text-[#27272A] transition">
@@ -3317,52 +3310,47 @@ function getStudentHTML() {
               <a href="${escHtml(buildGoogleCalendarUrl(a.id))}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo Google Calendar con fecha y hora')" class="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#F5F5F6] border border-[#E4E4E7] text-xs font-medium text-[#52525B] hover:text-[#27272A] transition">
                 Google Calendar →
               </a>
-            </div>` : ''
-  }
+            </div>` : ''}
 
-          ${
-    isLockedSoon ? `
+          ${isLockedSoon ? `
             <div class="mt-3 flex items-center gap-1.5 text-xs font-medium text-[#D46250]">
               ${ICON.clock}
               <span>Faltan menos de ${state.rules.minHours} hs</span>
-            </div>` : ''
-  }
-        </div > `;
+            </div>` : ''}
+        </div>`;
     };
 
     return nav + `
-    < div class="max-w-2xl mx-auto space-y-5${viewAnimClass()}" >
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h2 class="serif text-2xl sm:text-[1.75rem] text-[#2E1A47]">Mis turnos</h2>
-          <p class="text-xs text-muted mt-0.5">Semana en curso y próximos encuentros${hasMinHours ? ` · Cambios hasta ${state.rules.minHours} hs antes.` : '.'}</p>
+      <div class="max-w-2xl mx-auto space-y-5${viewAnimClass()}">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h2 class="serif text-2xl sm:text-[1.75rem] text-[#2E1A47]">Mis turnos</h2>
+            <p class="text-xs text-muted mt-0.5">Semana en curso y próximos encuentros${hasMinHours ? ` · Cambios hasta ${state.rules.minHours} hs antes.` : '.'}</p>
+          </div>
+          <select onchange="changeAgendaCountry(this.value)" class="field field-select w-full sm:w-auto min-h-[40px] text-xs px-3 py-2 rounded-xl font-medium">
+            ${renderCountryOptionsHTML(effectiveViewTz)}
+          </select>
         </div>
-        <select onchange="changeAgendaCountry(this.value)" class="field field-select w-full sm:w-auto min-h-[40px] text-xs px-3 py-2 rounded-xl font-medium">
-          ${renderCountryOptionsHTML(effectiveViewTz)}
-        </select>
-      </div>
-        ${
-    visibleMy.length === 0
-    ? `<div class="surface rounded-2xl p-10 text-center">
+        ${visibleMy.length === 0
+        ? `<div class="surface rounded-2xl p-10 text-center">
               <p class="serif text-lg text-[#2E1A47]">Sin sesiones registradas</p>
               <p class="text-xs text-muted mt-1">Cuando quieras coordinar un encuentro, elige un horario desde Reservar.</p>
               <button onclick="setStudentTab('book')" class="btn-primary mt-4 px-4 py-2 rounded-xl text-xs font-medium">Ver disponibilidad</button>
             </div>`
-    : `<div class="space-y-3">${visibleMy.map(a => renderCard(a)).join('')}</div>`
-  }
-      </div > `;
+        : `<div class="space-y-3">${visibleMy.map(a => renderCard(a)).join('')}</div>`}
+      </div>`;
   }
 
   if (!state.rulesLoadedFromDb) {
     return nav + `
-    < div class="max-w-xl mx-auto surface rounded-2xl sm:rounded-3xl p-8 text-center${viewAnimClass()}" >
+      <div class="max-w-xl mx-auto surface rounded-2xl sm:rounded-3xl p-8 text-center${viewAnimClass()}">
         <p class="serif text-xl text-[#2E1A47]">${_rulesServerChecked ? 'Agenda sin horarios configurados' : 'Cargando disponibilidad...'}</p>
         <p class="text-xs text-muted mt-2 leading-relaxed">${_rulesServerChecked ? 'Todavía no se configuraron horarios de atención disponibles. Vuelve a intentar más tarde.' : 'Obteniendo los horarios actualizados.'}</p>
-      </div > `;
+      </div>`;
   }
 
   return nav + `
-    < div class="surface rounded-2xl sm:rounded-3xl overflow-hidden grid grid-cols-1 lg:grid-cols-12${viewAnimClass()}" >
+    <div class="surface rounded-2xl sm:rounded-3xl overflow-hidden grid grid-cols-1 lg:grid-cols-12${viewAnimClass()}">
       <div class="min-w-0 lg:col-span-4 bg-gradient-to-b from-[#FBF7FC] to-[#FFF9F7] p-4 sm:p-6 lg:p-7 border-b lg:border-b-0 lg:border-r border-hairline grid grid-cols-1 sm:grid-cols-2 sm:items-center lg:flex lg:flex-col lg:items-stretch lg:justify-between gap-4 sm:gap-6 lg:gap-5">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -3523,24 +3511,24 @@ function getStudentHTML() {
           </div>
         `}
       </div>
-    </div > `;
+    </div>`;
 }
 const slotBtn = s => {
   const showArgRef = state.viewTz !== ARG_TZ;
   const dayBadge = formatDayOffsetBadge(s.argVsCliDiff);
   return `
-    < button onclick = "selectBookingSlot('${s.start}','${s.end}')" class="slot-pill min-h-[54px] py-2.5 px-2 rounded-xl text-center flex flex-col items-center justify-center" >
+    <button onclick="selectBookingSlot('${s.start}','${s.end}')" class="slot-pill min-h-[54px] py-2.5 px-2 rounded-xl text-center flex flex-col items-center justify-center">
       <div class="text-sm font-semibold text-[#2E1A47] tabular">${s.cliTime}${showArgRef ? '' : ' hs'}</div>
-      ${ showArgRef ? `<div class="text-[10px] text-muted mt-0.5 tabular leading-tight">${s.argTime} Arg${dayBadge ? ` · ${dayBadge}` : ''}</div>` : '' }
-    </button > `;
+      ${showArgRef ? `<div class="text-[10px] text-muted mt-0.5 tabular leading-tight">${s.argTime} Arg${dayBadge ? ` · ${dayBadge}` : ''}</div>` : ''}
+    </button>`;
 };
 
 function renderAdminPatientsCardsHTML(studentsList) {
   if (studentsList.length === 0) {
-    return `< div class="sm:col-span-2 lg:col-span-3 surface rounded-2xl p-8 text-center" >
+    return `<div class="sm:col-span-2 lg:col-span-3 surface rounded-2xl p-8 text-center">
       <p class="serif text-lg text-[#2E1A47]">Sin coincidencias</p>
       <p class="text-xs text-muted mt-1">Prueba con otro nombre, DNI, correo o país.</p>
-    </div > `;
+    </div>`;
   }
   return studentsList.map(p => {
     const m = countryMeta(p.residenceTz);
@@ -3548,9 +3536,9 @@ function renderAdminPatientsCardsHTML(studentsList) {
       .filter(a => a.studentId === p.id && isFutureActive(a))
       .sort((a, b) => new Date(a.start) - new Date(b.start));
     const next = futureList[0];
-    const nextLabel = next ? `${ fmtDate(parts(next.start, ARG_TZ).date, ARG_TZ) } · ${ parts(next.start, ARG_TZ).time } Arg` : 'Sin próximo turno';
+    const nextLabel = next ? `${fmtDate(parts(next.start, ARG_TZ).date, ARG_TZ)} · ${parts(next.start, ARG_TZ).time} Arg` : 'Sin próximo turno';
     return `
-    < div class="surface rounded-2xl p-5 flex flex-col justify-between gap-4" >
+      <div class="surface rounded-2xl p-5 flex flex-col justify-between gap-4">
         <div>
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -3566,15 +3554,15 @@ function renderAdminPatientsCardsHTML(studentsList) {
           <p class="text-xs text-secondary mt-3 bg-[#FAF7FC] border border-hairline p-3 rounded-xl leading-relaxed">${escHtml(p.notes) || 'Sin notas privadas'}</p>
         </div>
         <button onclick="openFicha('${p.id}')" class="btn-ghost bg-white w-full min-h-[38px] py-2 rounded-xl text-xs font-medium">Ver ficha y editar</button>
-      </div > `;
+      </div>`;
   }).join('');
 }
 
 function getAdminHTML() {
   const nav = (id, mobileLabel, desktopLabel) => `
-    < button onclick = "setAdminTab('${id}')" class="min-h-[38px] px-3 sm:px-4 py-1.5 rounded-xl text-xs font-medium transition text-center ${state.adminTab === id ? 'bg-white text-[#5B2E87] border border-[#E1D1EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}" >
+    <button onclick="setAdminTab('${id}')" class="min-h-[38px] px-3 sm:px-4 py-1.5 rounded-xl text-xs font-medium transition text-center ${state.adminTab === id ? 'bg-white text-[#5B2E87] border border-[#E1D1EE] shadow-[0_1px_3px_rgba(46,26,71,0.06)]' : 'text-muted hover:text-[#2E1A47] border border-transparent'}">
       <span class="sm:hidden">${mobileLabel}</span><span class="hidden sm:inline">${desktopLabel}</span>
-    </button > `;
+    </button>`;
   let body = '';
 
   if (state.adminTab === 'agenda') {
@@ -3609,12 +3597,12 @@ function getAdminHTML() {
     const dayFutureBusyCount = dayBusy.filter(a => isFutureActive(a)).length;
     const dayWarningMsg = dayFutureBusyCount > 0 && (isDayBlocked || isDayDisabled)
       ? (isDayBlocked
-        ? `Este día está bloqueado para nuevas reservas, pero conserva ${ dayFutureBusyCount } turno${ dayFutureBusyCount === 1 ? '' : 's' } activo${ dayFutureBusyCount === 1 ? '' : 's' }.`
-        : `${ DAYS_NAME[dayDow] } figura sin atención para nuevas reservas, pero conserva ${ dayFutureBusyCount } turno${ dayFutureBusyCount === 1 ? '' : 's' } activo${ dayFutureBusyCount === 1 ? '' : 's' }.`)
+        ? `Este día está bloqueado para nuevas reservas, pero conserva ${dayFutureBusyCount} turno${dayFutureBusyCount === 1 ? '' : 's'} activo${dayFutureBusyCount === 1 ? '' : 's'}.`
+        : `${DAYS_NAME[dayDow]} figura sin atención para nuevas reservas, pero conserva ${dayFutureBusyCount} turno${dayFutureBusyCount === 1 ? '' : 's'} activo${dayFutureBusyCount === 1 ? '' : 's'}.`)
       : '';
 
     const affectedDatesBarHTML = showAffectedDatesBar ? `
-    < div class="mb-4 p-4 rounded-2xl tint-clay border space-y-2.5" >
+      <div class="mb-4 p-4 rounded-2xl tint-clay border space-y-2.5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div class="text-xs font-semibold text-[#2E1A47] tabular">
             Turnos fuera de tu horario actual: ${nonCompliant.count} en ${affectedDatesList.length} fecha${affectedDatesList.length === 1 ? '' : 's'}
@@ -3631,62 +3619,62 @@ function getAdminHTML() {
               </button>`;
     }).join('')}
         </div>
-      </div > ` : '';
+      </div>` : '';
 
     const unconfiguredBannerHTML = !state.rulesLoadedFromDb ? `
-    < div class="mb-4 p-4 rounded-2xl tint-plum border flex flex-col sm:flex-row sm:items-center justify-between gap-3" >
+      <div class="mb-4 p-4 rounded-2xl tint-plum border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="text-xs leading-relaxed">
           <div class="font-semibold text-[#2E1A47]">Configuración inicial pendiente</div>
           <p class="text-secondary mt-0.5">Aún no hay reglas ni horarios guardados. Configura duración, WhatsApp, países y bloques de atención para abrir la agenda.</p>
         </div>
         <button type="button" onclick="setAdminTab('settings')" class="btn-primary min-h-[38px] px-4 py-2 rounded-xl text-xs font-medium shrink-0">Configurar horarios</button>
-      </div > ` : '';
+      </div>` : '';
 
     body = `
-      ${ unconfiguredBannerHTML }
-      ${ affectedDatesBarHTML }
-  <div class="surface rounded-2xl sm:rounded-3xl p-5 sm:p-6">
-    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-hairline">
-      <div class="space-y-1.5">
-        <div class="flex items-center gap-1.5 sm:gap-2">
-          <button onclick="shiftAdminDay(-1)" aria-label="Día anterior" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowLeft}</button>
-          <input type="date" value="${state.adminDay}" onchange="setAdminDay(this.value)" class="field flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium tabular min-w-0" />
-          <button onclick="shiftAdminDay(1)" aria-label="Día siguiente" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowRight}</button>
-          <button onclick="goToTodayAdmin()" class="${isToday ? 'btn-primary' : 'btn-ghost bg-white'} min-h-[40px] px-3 rounded-xl text-xs font-medium shrink-0">Hoy</button>
-        </div>
-        <div class="flex items-center gap-2 text-xs text-muted pl-0.5">
-          <span class="font-medium text-[#2E1A47]">${fmtDate(state.adminDay, ARG_TZ, true)}</span>
-          <span>·</span>
-          <span class="tabular">${dayBusy.length} ${dayBusy.length === 1 ? 'sesión' : 'sesiones'}</span>
-        </div>
-      </div>
+      ${unconfiguredBannerHTML}
+      ${affectedDatesBarHTML}
+      <div class="surface rounded-2xl sm:rounded-3xl p-5 sm:p-6">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-hairline">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-1.5 sm:gap-2">
+              <button onclick="shiftAdminDay(-1)" aria-label="Día anterior" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowLeft}</button>
+              <input type="date" value="${state.adminDay}" onchange="setAdminDay(this.value)" class="field flex-1 sm:flex-none min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium tabular min-w-0" />
+              <button onclick="shiftAdminDay(1)" aria-label="Día siguiente" class="btn-ghost bg-white w-10 h-10 rounded-xl flex items-center justify-center shrink-0">${ICON.arrowRight}</button>
+              <button onclick="goToTodayAdmin()" class="${isToday ? 'btn-primary' : 'btn-ghost bg-white'} min-h-[40px] px-3 rounded-xl text-xs font-medium shrink-0">Hoy</button>
+            </div>
+            <div class="flex items-center gap-2 text-xs text-muted pl-0.5">
+              <span class="font-medium text-[#2E1A47]">${fmtDate(state.adminDay, ARG_TZ, true)}</span>
+              <span>·</span>
+              <span class="tabular">${dayBusy.length} ${dayBusy.length === 1 ? 'sesión' : 'sesiones'}</span>
+            </div>
+          </div>
 
-      <div class="flex flex-col sm:flex-row sm:items-center gap-2 text-xs w-full lg:w-auto">
-        <div class="flex items-center gap-1.5 flex-1 sm:flex-none">
-          <span class="text-muted shrink-0">Comparar con:</span>
-          <select onchange="setCompareTz(this.value)" class="field field-select w-full sm:w-auto min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium">
-            <option value="">Solo Argentina</option>
-            ${renderCountryOptionsHTML(state.compareTz, { excludeArg: true })}
-          </select>
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2 text-xs w-full lg:w-auto">
+            <div class="flex items-center gap-1.5 flex-1 sm:flex-none">
+              <span class="text-muted shrink-0">Comparar con:</span>
+              <select onchange="setCompareTz(this.value)" class="field field-select w-full sm:w-auto min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium">
+                <option value="">Solo Argentina</option>
+                ${renderCountryOptionsHTML(state.compareTz, { excludeArg: true })}
+              </select>
+            </div>
+            <button type="button" onclick="copyAdminDaySummary()" title="Copiar agenda del día como texto" class="btn-ghost bg-white min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0">
+              ${ICON.copy}<span>Copiar día</span>
+            </button>
+          </div>
         </div>
-        <button type="button" onclick="copyAdminDaySummary()" title="Copiar agenda del día como texto" class="btn-ghost bg-white min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0">
-          ${ICON.copy}<span>Copiar día</span>
-        </button>
-      </div>
-    </div>
 
-    ${dayWarningMsg ? `
+        ${dayWarningMsg ? `
           <div class="mt-4 px-3.5 py-2.5 rounded-xl tint-clay border text-xs leading-relaxed flex items-center gap-2">
             ${ICON.info}
             <span>${escHtml(dayWarningMsg)}</span>
           </div>` : ''}
 
-    <div class="mt-5 space-y-2.5">
-      ${timeline.length === 0 ? '<p class="text-center text-muted py-12 text-sm">No hay atención configurada este día.</p>' : timeline.map(item => {
-        if (item.type === 'c') {
-          const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
-          const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
-          return `
+        <div class="mt-5 space-y-2.5">
+          ${timeline.length === 0 ? '<p class="text-center text-muted py-12 text-sm">No hay atención configurada este día.</p>' : timeline.map(item => {
+      if (item.type === 'c') {
+        const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
+        const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
+        return `
                 <div class="p-4 rounded-2xl bg-[#F4F4F6] border border-[#E4E4E7] flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-[#8E8E98]">
                   <div class="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
                     <div class="text-center min-w-[54px] sm:min-w-[66px] shrink-0 pt-0.5 sm:pt-0">
@@ -3705,19 +3693,19 @@ function getAdminHTML() {
                     </div>
                   </div>
                 </div>`;
-        }
-        if (item.type === 'b') {
-          const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
-          const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
-          const isPast = new Date(a.end).getTime() <= Date.now();
-          const ruleCheck = !isPast ? evaluateAppointmentAgainstRules(a, state.rules) : null;
-          const outOfSchedule = Boolean(ruleCheck && !ruleCheck.compliant);
-          const cardStyle = isPast
-            ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]'
-            : outOfSchedule
-              ? 'bg-[#FFF9F7] border border-[#F3CBBF] border-l-[3px] border-l-[#D46250]'
-              : 'bg-[#FFFDFC] border border-[#EFE2EC] border-l-[2.5px] border-l-[#E26D5A]/75 hover:border-[#DFCCE9] hover:border-l-[#E26D5A]';
-          return `
+      }
+      if (item.type === 'b') {
+        const a = item.a, p = state.students.find(x => x.id === a.studentId) || { id: a.studentId, firstName: 'Consultante', lastName: '' };
+        const m = countryMeta(a.tz), pA = parts(a.start, ARG_TZ), pC = parts(a.start, a.tz), diffD = pA.date !== pC.date;
+        const isPast = new Date(a.end).getTime() <= Date.now();
+        const ruleCheck = !isPast ? evaluateAppointmentAgainstRules(a, state.rules) : null;
+        const outOfSchedule = Boolean(ruleCheck && !ruleCheck.compliant);
+        const cardStyle = isPast
+          ? 'bg-[#F4F4F6] border border-[#E4E4E7] text-[#8E8E98]'
+          : outOfSchedule
+            ? 'bg-[#FFF9F7] border border-[#F3CBBF] border-l-[3px] border-l-[#D46250]'
+            : 'bg-[#FFFDFC] border border-[#EFE2EC] border-l-[2.5px] border-l-[#E26D5A]/75 hover:border-[#DFCCE9] hover:border-l-[#E26D5A]';
+        return `
                 <div class="p-4 rounded-2xl ${cardStyle} flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 transition">
                   <div class="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0">
                     <div class="text-center min-w-[54px] sm:min-w-[66px] shrink-0 pt-0.5 sm:pt-0">
@@ -3743,9 +3731,9 @@ function getAdminHTML() {
                       <button onclick="openCancelFlow('${a.id}','admin')" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#F2CAC2] text-[#B84747] text-xs font-medium hover:bg-[#FFF5F4] hover:border-[#E28D80] text-center transition">Cancelar</button>
                     </div>` : ''}
                 </div>`;
-        }
-        const s = item.s, cm = state.compareTz ? countryMeta(state.compareTz) : null;
-        return `
+      }
+      const s = item.s, cm = state.compareTz ? countryMeta(state.compareTz) : null;
+      return `
               <div class="px-4 py-3 rounded-2xl border border-dashed border-[#E2D3EC] hover:border-[#9B6BCE]/75 hover:bg-[#FAF6FD]/70 flex items-center justify-between gap-3 transition group">
                 <div class="flex items-center gap-3.5 sm:gap-4 min-w-0">
                   <div class="text-center min-w-[54px] sm:min-w-[66px] shrink-0">
@@ -3756,21 +3744,21 @@ function getAdminHTML() {
                 </div>
                 <button onclick="openAdminAgendar('${s.start}','${s.end}')" class="btn-subtle shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1">${ICON.plus}<span>Agendar</span></button>
               </div>`;
-      }).join('')}
-    </div>
-  </div>`;
+    }).join('')}
+        </div>
+      </div>`;
   } else if (state.adminTab === 'patients') {
     const filteredStudents = filterStudentsList(state.students, {
       query: state.patientSearch,
       countries: getActiveCountries()
     });
     body = state.students.length === 0
-      ? `< div class="surface rounded-2xl p-10 text-center" >
+      ? `<div class="surface rounded-2xl p-10 text-center">
           <p class="serif text-lg text-[#2E1A47]">Todavía no hay consultantes registrados</p>
           <p class="text-xs text-muted mt-1">Cuando los consultantes creen su usuario en la página principal, aparecerán aquí automáticamente.</p>
-        </div > `
+        </div>`
       : `
-    < div class="space-y-4" >
+      <div class="space-y-4">
         <div class="surface rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="relative flex-1 min-w-0">
             <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none">${ICON.search}</span>
@@ -3781,83 +3769,81 @@ function getAdminHTML() {
         <div id="admin-patients-grid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           ${renderAdminPatientsCardsHTML(filteredStudents)}
         </div>
-      </div > `;
+      </div>`;
   } else {
     const r = getEditableRules();
     const isInitialSetup = !state.rulesLoadedFromDb;
     const todayArg = parts(new Date(), ARG_TZ).date;
     body = `
-      ${
-    isInitialSetup ? `
+      ${isInitialSetup ? `
         <div class="mb-5 p-4 sm:p-5 rounded-2xl tint-plum border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="text-xs leading-relaxed">
             <div class="font-semibold text-[#2E1A47]">Configuración inicial sin datos guardados</div>
             <p class="text-secondary mt-0.5">Completa las reglas, el número de WhatsApp y tus horarios (y opcionalmente los países habilitados). Luego pulsa <strong>Guardar configuración</strong> para confirmar el guardado.</p>
           </div>
           <button type="button" onclick="saveInitialRulesConfig()" ${state.busy ? 'disabled' : ''} class="btn-primary min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-medium shrink-0 disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar configuración'}</button>
-        </div>` : ''
-  }
-  <div class="grid lg:grid-cols-3 gap-5 sm:gap-6">
-    <div class="space-y-4 text-xs">
-      <div class="surface rounded-2xl p-5 space-y-4">
-        <h3 class="text-sm font-semibold text-[#2E1A47]">Reglas y sesiones fijas</h3>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="text-[11px] text-muted">Duración (min)</label><input type="number" inputmode="numeric" placeholder="Ej. 50" value="${r.duration ?? ''}" onchange="updateRule('duration',this.value,15,180,'Duración')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
-          <div><label class="text-[11px] text-muted">Descanso (min)</label><input type="number" inputmode="numeric" placeholder="Ej. 10" value="${r.buffer ?? ''}" onchange="updateRule('buffer',this.value,0,60,'Descanso')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
-        </div>
-        <div class="space-y-3">
-          <div>
-            <label class="text-[11px] font-medium text-secondary block">Anticipación mínima (hs)</label>
-            <p class="text-[11px] text-muted mt-0.5 leading-snug">Horas mínimas antes para reservar, cambiar o cancelar.</p>
-            <input type="number" inputmode="numeric" placeholder="Ej. 12" value="${r.minHours ?? ''}" onchange="updateRule('minHours',this.value,0,168,'Anticipación mínima')" class="field w-full min-h-[40px] mt-1.5 px-3 py-1.5 rounded-xl tabular" />
+        </div>` : ''}
+      <div class="grid lg:grid-cols-3 gap-5 sm:gap-6">
+        <div class="space-y-4 text-xs">
+          <div class="surface rounded-2xl p-5 space-y-4">
+            <h3 class="text-sm font-semibold text-[#2E1A47]">Reglas y sesiones fijas</h3>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="text-[11px] text-muted">Duración (min)</label><input type="number" inputmode="numeric" placeholder="Ej. 50" value="${r.duration ?? ''}" onchange="updateRule('duration',this.value,15,180,'Duración')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
+              <div><label class="text-[11px] text-muted">Descanso (min)</label><input type="number" inputmode="numeric" placeholder="Ej. 10" value="${r.buffer ?? ''}" onchange="updateRule('buffer',this.value,0,60,'Descanso')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
+            </div>
+            <div class="space-y-3">
+              <div>
+                <label class="text-[11px] font-medium text-secondary block">Anticipación mínima (hs)</label>
+                <p class="text-[11px] text-muted mt-0.5 leading-snug">Horas mínimas antes para reservar, cambiar o cancelar.</p>
+                <input type="number" inputmode="numeric" placeholder="Ej. 12" value="${r.minHours ?? ''}" onchange="updateRule('minHours',this.value,0,168,'Anticipación mínima')" class="field w-full min-h-[40px] mt-1.5 px-3 py-1.5 rounded-xl tabular" />
+              </div>
+              <div>
+                <label class="text-[11px] font-medium text-secondary block">Días habilitados a futuro</label>
+                <p class="text-[11px] text-muted mt-0.5 leading-snug">Cuántos días hacia adelante se abre la agenda.</p>
+                <input type="number" inputmode="numeric" placeholder="Ej. 45" value="${r.maxDays ?? ''}" onchange="updateRule('maxDays',this.value,1,365,'Días habilitados a futuro')" class="field w-full min-h-[40px] mt-1.5 px-3 py-1.5 rounded-xl tabular" />
+              </div>
+            </div>
+            <div class="pt-3.5 border-t border-hairline space-y-3.5">
+              <div><label class="text-[11px] text-muted">Sesiones por defecto en serie fija</label><input type="number" inputmode="numeric" min="2" max="24" placeholder="Ej. 4" value="${r.defaultFixedCount ?? ''}" onchange="updateRule('defaultFixedCount',this.value,2,24,'Cantidad de sesiones fijas')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
+              <label class="flex items-center justify-between gap-3 cursor-pointer">
+                <span class="text-secondary leading-snug">Permitir elegir sesión fija</span>
+                <span class="toggle"><input type="checkbox" ${r.allowStudentFixed ? 'checked' : ''} onchange="toggleAllowStudentFixed(this.checked)" /><span class="toggle-track"></span></span>
+              </label>
+            </div>
           </div>
-          <div>
-            <label class="text-[11px] font-medium text-secondary block">Días habilitados a futuro</label>
-            <p class="text-[11px] text-muted mt-0.5 leading-snug">Cuántos días hacia adelante se abre la agenda.</p>
-            <input type="number" inputmode="numeric" placeholder="Ej. 45" value="${r.maxDays ?? ''}" onchange="updateRule('maxDays',this.value,1,365,'Días habilitados a futuro')" class="field w-full min-h-[40px] mt-1.5 px-3 py-1.5 rounded-xl tabular" />
+
+          <div class="surface rounded-2xl p-5 space-y-2.5 border-[#F3D2C7]">
+            <label class="font-semibold text-sm text-[#2E1A47] block">WhatsApp para recordatorios</label>
+            <p class="text-[11px] text-muted leading-relaxed">Número internacional sin + ni espacios (ej. 54911...).</p>
+            <div class="flex flex-col min-[380px]:flex-row gap-2 pt-1">
+              <input id="wa-num-input" type="tel" inputmode="numeric" value="${escHtml(r.whatsappNumber || '')}" placeholder="Ej. 5491155554444" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
+              <button type="button" onclick="saveWhatsAppNumber(document.getElementById('wa-num-input').value)" class="btn-salmon min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">${isInitialSetup ? 'Aplicar' : 'Guardar'}</button>
+            </div>
           </div>
-        </div>
-        <div class="pt-3.5 border-t border-hairline space-y-3.5">
-          <div><label class="text-[11px] text-muted">Sesiones por defecto en serie fija</label><input type="number" inputmode="numeric" min="2" max="24" placeholder="Ej. 4" value="${r.defaultFixedCount ?? ''}" onchange="updateRule('defaultFixedCount',this.value,2,24,'Cantidad de sesiones fijas')" class="field w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl tabular" /></div>
-          <label class="flex items-center justify-between gap-3 cursor-pointer">
-            <span class="text-secondary leading-snug">Permitir elegir sesión fija</span>
-            <span class="toggle"><input type="checkbox" ${r.allowStudentFixed ? 'checked' : ''} onchange="toggleAllowStudentFixed(this.checked)" /><span class="toggle-track"></span></span>
-          </label>
-        </div>
-      </div>
 
-      <div class="surface rounded-2xl p-5 space-y-2.5 border-[#F3D2C7]">
-        <label class="font-semibold text-sm text-[#2E1A47] block">WhatsApp para recordatorios</label>
-        <p class="text-[11px] text-muted leading-relaxed">Número internacional sin + ni espacios (ej. 54911...).</p>
-        <div class="flex flex-col min-[380px]:flex-row gap-2 pt-1">
-          <input id="wa-num-input" type="tel" inputmode="numeric" value="${escHtml(r.whatsappNumber || '')}" placeholder="Ej. 5491155554444" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
-          <button type="button" onclick="saveWhatsAppNumber(document.getElementById('wa-num-input').value)" class="btn-salmon min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">${isInitialSetup ? 'Aplicar' : 'Guardar'}</button>
-        </div>
-      </div>
-
-      <div class="surface rounded-2xl p-5">
-        <label class="font-semibold text-sm text-[#2E1A47] block">Bloquear día libre o feriado</label>
-        <div class="flex flex-col min-[380px]:flex-row gap-2 mt-3">
-          <input id="b-d" type="date" min="${todayArg}" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
-          <button onclick="blockDate()" class="btn-subtle min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">Bloquear</button>
-        </div>
-        ${r.blocked.length ? `
+          <div class="surface rounded-2xl p-5">
+            <label class="font-semibold text-sm text-[#2E1A47] block">Bloquear día libre o feriado</label>
+            <div class="flex flex-col min-[380px]:flex-row gap-2 mt-3">
+              <input id="b-d" type="date" min="${todayArg}" class="field flex-1 min-w-0 min-h-[40px] px-3 py-2 rounded-xl tabular" />
+              <button onclick="blockDate()" class="btn-subtle min-h-[40px] px-4 py-2 rounded-xl font-medium shrink-0">Bloquear</button>
+            </div>
+            ${r.blocked.length ? `
               <div class="flex flex-wrap gap-1.5 mt-3">
                 ${r.blocked.map(d => `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg tint-clay border tabular">${d} <button onclick="unblockDate('${d}')" class="text-[#B54D3B] hover:text-[#2E1A47] font-semibold">×</button></span>`).join('')}
               </div>` : ''}
-      </div>
-    </div>
-
-    <div class="lg:col-span-2 space-y-5 sm:space-y-6">
-      <div class="surface rounded-2xl p-5 sm:p-6">
-        <div class="flex items-baseline justify-between gap-2 mb-3">
-          <h3 class="text-sm font-semibold text-[#2E1A47]">Días y horarios de atención</h3>
-          <span class="text-[11px] text-[#D46250] font-medium">Hora Argentina</span>
+          </div>
         </div>
-        <div class="divide-y divide-[#F1E7F4]">
-          ${[1, 2, 3, 4, 5, 6, 0].map(d => {
-            const dr = r.weekly[d] || { on: false, blocks: [] };
-            return `
+
+        <div class="lg:col-span-2 space-y-5 sm:space-y-6">
+          <div class="surface rounded-2xl p-5 sm:p-6">
+            <div class="flex items-baseline justify-between gap-2 mb-3">
+              <h3 class="text-sm font-semibold text-[#2E1A47]">Días y horarios de atención</h3>
+              <span class="text-[11px] text-[#D46250] font-medium">Hora Argentina</span>
+            </div>
+            <div class="divide-y divide-[#F1E7F4]">
+              ${[1, 2, 3, 4, 5, 6, 0].map(d => {
+      const dr = r.weekly[d] || { on: false, blocks: [] };
+      return `
                   <div class="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-4">
                     <label class="inline-flex items-center gap-3 sm:min-w-[138px] sm:pt-2 text-xs cursor-pointer">
                       <span class="toggle"><input type="checkbox" ${dr.on ? 'checked' : ''} onchange="toggleWeeklyDay(${d}, this.checked)" /><span class="toggle-track"></span></span>
@@ -3877,14 +3863,14 @@ function getAdminHTML() {
                           <input id="new-block-end-${d}" type="time" aria-label="Hora de fin para ${DAYS_NAME[d]}" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
                           <button type="button" onclick="addWeeklyBlock(${d})" class="btn-subtle inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium shrink-0">${ICON.plus}<span>Agregar</span></button>
                         </div>`
-                : '<span class="text-xs text-muted block sm:pt-2">Sin atención</span>'}
+          : '<span class="text-xs text-muted block sm:pt-2">Sin atención</span>'}
                     </div>
                   </div>`;
-          }).join('')}
-        </div>
-      </div>
+    }).join('')}
+            </div>
+          </div>
 
-      ${(() => {
+          ${(() => {
         const activeCountries = normalizeCountriesList(r.countries, MAX_COUNTRIES);
         const availableToAdd = COUNTRY_CATALOG.filter(c => !findCountryDuplicate(activeCountries, c));
         return `
@@ -3914,28 +3900,28 @@ function getAdminHTML() {
             </div>`;
       })()}
 
-      ${isInitialSetup ? `
+          ${isInitialSetup ? `
             <div class="flex justify-end">
               <button type="button" onclick="saveInitialRulesConfig()" ${state.busy ? 'disabled' : ''} class="btn-primary w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl text-xs font-medium disabled:opacity-60">${state.busy ? 'Guardando...' : 'Guardar configuración'}</button>
             </div>` : ''}
-    </div>
-  </div>`;
+        </div>
+      </div>`;
   }
 
   const summary = computeAdminSummary({ students: state.students, appts: state.appts });
   const nextApptLabel = summary.nextAppt
-    ? `${ fmtDate(parts(summary.nextAppt.start, ARG_TZ).date, ARG_TZ) } · ${ parts(summary.nextAppt.start, ARG_TZ).time } `
+    ? `${fmtDate(parts(summary.nextAppt.start, ARG_TZ).date, ARG_TZ)} · ${parts(summary.nextAppt.start, ARG_TZ).time}`
     : 'Sin pendientes';
   const nextStudentLabel = summary.nextStudent ? fullName(summary.nextStudent) : 'Agenda libre';
 
   return `
-    < div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5" >
+    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5">
       <div>
         <h1 class="serif text-2xl sm:text-3xl leading-tight text-[#2E1A47]">Consultorio</h1>
         <p class="text-xs text-muted mt-1">Hora base Argentina con referencia automática del país de cada consultante.</p>
       </div>
       <nav aria-label="Secciones" class="hidden sm:flex gap-1 p-1 rounded-2xl bg-[#F5EFF9] border border-[#E7DAF0] w-auto shrink-0">${nav('agenda', 'Agenda', 'Agenda del día')}${nav('patients', 'Consultantes', 'Consultantes')}${nav('settings', 'Horarios', 'Mis horarios')}</nav>
-    </div >
+    </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
       <div class="surface-flat rounded-2xl px-4 py-3">
         <div class="text-[11px] text-muted">Sesiones hoy</div>
@@ -3950,7 +3936,7 @@ function getAdminHTML() {
         <div id="admin-summary-next" class="text-xs font-semibold text-[#5B2E87] tabular truncate mt-1">${nextApptLabel}</div>
         <div id="admin-summary-next-student" class="text-[11px] text-muted truncate">${escHtml(nextStudentLabel)}</div>
       </div>
-    </div>${ body } `;
+    </div>${body}`;
 }
 
 // Exponer handlers globales para atributos inline en HTML
@@ -4027,14 +4013,14 @@ Object.assign(window, {
 function mountDevEnvironmentBanner() {
   if (!IS_DEV_ENV || typeof document === 'undefined') return;
   if (!document.title.startsWith('[DEV]')) {
-    document.title = `[DEV] ${ document.title } `;
+    document.title = `[DEV] ${document.title}`;
   }
   if (document.getElementById('dev-env-banner')) return;
   const bar = document.createElement('div');
   bar.id = 'dev-env-banner';
   bar.setAttribute('role', 'status');
   bar.className = 'w-full bg-[#2E1A47] text-[#FCF9FB] text-[11px] tracking-wide px-3 py-1.5 flex items-center justify-center gap-2 border-b border-[#9B6BCE]/40';
-  bar.innerHTML = `< span class="inline-block w-1.5 h-1.5 rounded-full bg-[#ED8977]" ></span > <span class="font-semibold uppercase">Entorno Desarrollo</span>`;
+  bar.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-[#ED8977]"></span><span class="font-semibold uppercase">Entorno Desarrollo</span>`;
   document.body.prepend(bar);
 }
 
