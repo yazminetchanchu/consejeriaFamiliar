@@ -110,3 +110,10 @@ test('Rendimiento y mensajes limpios: sin Tailwind CDN en tiempo de ejecución n
     'El mensaje de error por defecto no debe mencionar Firebase/Firestore'
   );
 });
+
+test('Configuración admin prod: DNI y correo de recuperación configurados sin exponer contraseñas en cliente', () => {
+  const prodEnv = fs.readFileSync(path.join(rootDir, '.env.production'), 'utf8');
+  assert.match(prodEnv, /^VITE_ADMIN_DNI=23939605$/m);
+  assert.match(prodEnv, /^VITE_ADMIN_EMAIL=yazminetchanchu@gmail\.com$/m);
+  assert.doesNotMatch(prodEnv, /PASSWORD/i, '.env.production no debe incluir ninguna contraseña');
+});

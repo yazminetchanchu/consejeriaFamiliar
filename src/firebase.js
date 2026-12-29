@@ -51,6 +51,8 @@ export const DEV_ADMIN_PASSWORD = IS_DEV_ENV
   ? String(import.meta.env.VITE_DEV_ADMIN_PASSWORD || '')
   : '';
 export const HAS_DEV_QUICK_ADMIN = Boolean(IS_DEV_ENV && DEV_ADMIN_EMAIL && DEV_ADMIN_PASSWORD);
+export const ADMIN_DNI = String(import.meta.env.VITE_ADMIN_DNI || '').replace(/\D/g, '').replace(/^0+/, '');
+export const ADMIN_EMAIL = String(import.meta.env.VITE_ADMIN_EMAIL || '').trim().toLowerCase();
 
 // Configuración de la app web cargada desde variables de entorno (.env.development / .env.production)
 export const firebaseConfig = {
@@ -72,6 +74,7 @@ export const DATABASE_ID = import.meta.env.VITE_FIREBASE_DATABASE_ID || 'lic-fla
 
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+auth.languageCode = 'es';
 
 const isLocalEmulator =
   USE_EMULATORS &&
@@ -179,6 +182,20 @@ export async function signInStudentByDni(dni) {
 export async function signInAccount(email, password) {
   const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
   return cred.user;
+}
+
+// Resuelve DNI o correo ingresado en el acceso de administración al correo de Auth
+export function resolveAdminEmail(identifier) {
+  const raw = String(identifier || '').trim();
+  if (!raw) return null;
+  if (raw.includes('@')) {
+    return raw.toLowerCase();
+  }
+  const cleanDni = cleanDniDigits(raw);
+  if (ADMIN_DNI && ADMIN_EMAIL && cleanDni && cleanDni === ADMIN_DNI) {
+    return ADMIN_EMAIL;
+  }
+  return null;
 }
 
 // Reconoce al usuario admin de desarrollo sin exigir ficha previa en /admins

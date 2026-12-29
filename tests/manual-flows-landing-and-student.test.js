@@ -476,3 +476,78 @@ test('M2.7 + M2.8: Bloqueo UI por minHours (<12 hs), cambio temporal de país y 
     cleanupFb();
   }
 });
+
+test('Prod Admin: ingreso con DNI (con o sin puntos) y recuperación con mail preestablecido editable', async () => {
+  const prodEnv = {
+    VITE_APP_ENV: 'production',
+    MODE: 'production',
+    VITE_ADMIN_DNI: '23939605',
+    VITE_ADMIN_EMAIL: 'yazminetchanchu@gmail.com'
+  };
+  const resetEmails = [];
+  const engine = createMockFirebaseEngine({
+    initialUsers: [
+      { uid: 'adm_prod', email: 'yazminetchanchu@gmail.com', password: '000000' }
+    ],
+    initialData: {
+      config: { rules: makeTestRules() },
+      admins: { adm_prod: { active: true } }
+    }
+  });
+  engine.hooks.beforeResetPassword = ({ email }) => {
+    resetEmails.push(email);
+  };
+
+  const { mod: fb, cleanup: cleanupFb } = await loadFirebaseModule({ engine, env: prodEnv });
+  const h = await loadAppModule({ backend: fb, env: prodEnv, manualRaf: true });
+
+  try {
+    await h.flushMicrotasks(8);
+
+    // 1) Abrir acceso admin -> muestra DNI o Mail
+    h.app.toggleAdminLogin(true);
+    assert.match(h.appEl.innerHTML, /DNI o Mail/);
+    assert.match(h.appEl.innerHTML, /23939605/);
+
+    // 2) DNI incorrecto -> rechazado sin llamar a signIn
+    h.registerEl('adm-email', 'INPUT', h.appEl).value = '11222333';
+    h.registerEl('adm-pass', 'INPUT', h.appEl).value = '000000';
+    h.toasts.length = 0;
+    await h.app.handleAdminLogin({ preventDefault() {} });
+    assert.equal(engine.metrics.writes.signIn, 0);
+    assert.ok(h.toasts.some((t) => /DNI o contraseña incorrectos/i.test(t.msg)));
+
+    // 3) Recuperación de contraseña -> viene preestablecido yazminetchanchu@gmail.com
+    h.app.openAdminRecovery();
+    assert.equal(h.app.state.showAdminRecovery, true);
+    assert.equal(h.app.state.adminRecoveryEmail, 'yazminetchanchu@gmail.com');
+    assert.match(h.appEl.innerHTML, /id="adm-recovery-email"/);
+    assert.match(h.appEl.innerHTML, /yazminetchanchu@gmail\.com/);
+
+    const recEl = h.registerEl('adm-recovery-email', 'INPUT', h.appEl);
+    recEl.value = 'yazminetchanchu@gmail.com';
+    await h.app.handleForgotPassword({ preventDefault() {} });
+    assert.deepEqual(resetEmails, ['yazminetchanchu@gmail.com']);
+    assert.equal(h.app.state.showAdminRecovery, false);
+
+    // 4) Recuperación editando el correo por otro distinto -> envía al correo escrito
+    h.app.openAdminRecovery();
+    const recEl2 = h.registerEl('adm-recovery-email', 'INPUT', h.appEl);
+    recEl2.value = 'otro.correo@gmail.com';
+    h.app.setAdminRecoveryEmail('otro.correo@gmail.com');
+    await h.app.handleForgotPassword({ preventDefault() {} });
+    assert.deepEqual(resetEmails, ['yazminetchanchu@gmail.com', 'otro.correo@gmail.com']);
+
+    // 5) Ingreso admin con DNI formateado con puntos y contraseña válida
+    h.registerEl('adm-email', 'INPUT', h.appEl).value = '23.939.605';
+    h.registerEl('adm-pass', 'INPUT', h.appEl).value = '000000';
+    await h.app.handleAdminLogin({ preventDefault() {} });
+    await h.flushMicrotasks(8);
+
+    assert.equal(h.app.state.session?.role, 'admin');
+    assert.equal(h.app.state.session?.email, 'yazminetchanchu@gmail.com');
+  } finally {
+    h.cleanup();
+    cleanupFb();
+  }
+});
