@@ -345,14 +345,122 @@ test('Flujo E2E Consultante 3: Cambio de país en agenda, edición de perfil y b
     h.toasts.length = 0;
     h.app.openCancelFlow('appt_soon', 'student');
     assert.equal(h.app.getActiveModal().type, null);
-    assert.ok(h.toasts.some((t) => /menos de 12 hs/i.test(t.msg)));
+    assert.ok(h.toasts.some((t) => /menos de 12 hs.*cancelar/i.test(t.msg)));
 
     h.toasts.length = 0;
     h.app.openCambiarTurno('appt_soon', 'student');
     assert.equal(h.app.getActiveModal().type, null);
-    assert.ok(h.toasts.some((t) => /menos de 12 hs/i.test(t.msg)));
+    assert.ok(h.toasts.some((t) => /menos de 12 hs.*cambiar/i.test(t.msg)));
 
+    // 4) También bloquea el envío directo (applyCancelFlow) sin tocar Firestore si faltan menos de minHours
+    engine.resetMetrics();
+    h.toasts.length = 0;
+    await h.app.applyCancelFlow({ preventDefault() {} }, 'appt_soon', 'student');
+    await h.flushMicrotasks(4);
+    assert.equal(engine.metrics.writes.batchCommits, 0);
+    assert.ok(h.toasts.some((t) => /menos de 12 hs.*cancelar/i.test(t.msg)));
     assert.equal(engine.getStoredDoc('appointments', 'appt_soon').status, 'Confirmado');
+  } finally {
+    h.cleanup();
+    cleanupFb();
+  }
+});
+
+test('Flujo E2E Consultante 4: Aumento en vivo de minHours cierra modal de cancelación abierto y bloquea confirmación tardía', async () => {
+  // Turno en 18 horas: inicialmente permitido con minHours=12, luego bloqueado al subir minHours a 24
+  const apptStart = new Date(Date.now() + 18 * 3600000);
+  const apptEnd = new Date(apptStart.getTime() + 50 * 60000);
+
+  const engine = createMockFirebaseEngine({
+    initialData: {
+      config: { rules: makeTestRules({ minHours: 12 }) },
+      students: {
+        stu_1: {
+          uid: 'stu_1',
+          dni: '34999000',
+          firstName: 'Camila',
+          lastName: 'Vera',
+          email: 'camila@mail.com',
+          birthDate: '1992-05-15',
+          residenceTz: ARG_TZ,
+          processStatus: 'Activo'
+        }
+      },
+      appointments: {
+        appt_18h: {
+          studentId: 'stu_1',
+          start: apptStart.toISOString(),
+          end: apptEnd.toISOString(),
+          tz: ARG_TZ,
+          status: 'Confirmado',
+          modality: 'suelta',
+          recurrence: null,
+          seriesId: null,
+          isLastSession: false,
+          note: ''
+        }
+      },
+      bookedSlots: {
+        appt_18h: {
+          start: apptStart.toISOString(),
+          end: apptEnd.toISOString(),
+          status: 'Confirmado',
+          ownerUid: 'stu_1'
+        }
+      }
+    }
+  });
+
+  const { mod: fb, cleanup: cleanupFb } = await loadFirebaseModule({ engine });
+  const h = await loadAppModule({ backend: fb, manualRaf: true });
+
+  try {
+    await h.flushMicrotasks(8);
+    h.flushRaf();
+    // En portada menciona tanto cambios como cancelaciones
+    assert.match(h.appEl.innerHTML, /cambios y cancelaciones hasta 12 hs antes/i);
+
+    await h.app.hydrateSessionForUser({ uid: 'stu_1', email: 'dni.34999000@alumnos.licflavia.app' });
+    await h.flushMicrotasks(8);
+
+    // Con minHours=12 el alumno puede abrir el modal de cancelación
+    h.app.openCancelFlow('appt_18h', 'student');
+    assert.equal(h.app.getActiveModal().type, 'cancelFlow');
+
+    // Admin sube minHours a 24 en tiempo real -> el modal abierto se cierra automáticamente con aviso
+    h.toasts.length = 0;
+    engine.setStoredDoc('config', 'rules', makeTestRules({ minHours: 24 }));
+    engine.emitCollectionChange('config', 'rules');
+    await h.flushMicrotasks(8);
+    h.flushRaf();
+
+    assert.equal(h.app.getActiveModal().type, null);
+    assert.ok(h.toasts.some((t) => /menos de 24 hs.*cancelar/i.test(t.msg)));
+
+    // Incluso si se intenta confirmar manualmente, no escribe en Firestore
+    engine.resetMetrics();
+    await h.app.applyCancelFlow({ preventDefault() {} }, 'appt_18h', 'student');
+    await h.flushMicrotasks(4);
+    assert.equal(engine.metrics.writes.batchCommits, 0);
+    assert.equal(engine.getStoredDoc('appointments', 'appt_18h').status, 'Confirmado');
+
+    // Igual para cambiarTurno: vuelve a 12 hs, abre modal, sube a 24 hs en vivo -> cierra modal automáticamente
+    engine.setStoredDoc('config', 'rules', makeTestRules({ minHours: 12 }));
+    engine.emitCollectionChange('config', 'rules');
+    await h.flushMicrotasks(4);
+    h.flushRaf();
+
+    h.app.openCambiarTurno('appt_18h', 'student');
+    assert.equal(h.app.getActiveModal().type, 'cambiarTurno');
+
+    h.toasts.length = 0;
+    engine.setStoredDoc('config', 'rules', makeTestRules({ minHours: 24 }));
+    engine.emitCollectionChange('config', 'rules');
+    await h.flushMicrotasks(4);
+    h.flushRaf();
+
+    assert.equal(h.app.getActiveModal().type, null);
+    assert.ok(h.toasts.some((t) => /menos de 24 hs.*cambiar/i.test(t.msg)));
   } finally {
     h.cleanup();
     cleanupFb();

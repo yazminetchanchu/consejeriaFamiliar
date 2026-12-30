@@ -205,6 +205,7 @@ test('M2.1 + M2.2 + M2.3: Registro España (DNI con puntos) -> calendario mensua
     const apptId = h.app.state.receipt.id;
     assert.match(h.appEl.innerHTML, /Turno confirmado/);
     assert.match(h.appEl.innerHTML, /Referencia Argentina/);
+    assert.match(h.appEl.innerHTML, /bg-white[^"]*border-\[#CBEBD6\][^"]*[\s\S]*?Enviar recordatorio por WhatsApp a Flavia/);
     assert.match(h.appEl.innerHTML, /Guardar en Google Calendar/);
     assert.equal(h.openedWindows.length, 1);
     assert.match(decodeURIComponent(h.openedWindows[0].url), /Prueba España/);
@@ -437,7 +438,8 @@ test('M2.7 + M2.8: Bloqueo UI por minHours (<12 hs), cambio temporal de país y 
 
     // M2.7: En Mis turnos los botones Cambiar/Cancelar están deshabilitados y muestra aviso de minHours
     h.app.setStudentTab('my');
-    assert.match(h.appEl.innerHTML, /Faltan menos de 12 hs/);
+    assert.match(h.appEl.innerHTML, /Cambios y cancelaciones hasta 12 hs antes/);
+    assert.match(h.appEl.innerHTML, /Faltan menos de 12 hs para la sesión · Los cambios y cancelaciones online ya no están disponibles/);
     assert.match(h.appEl.innerHTML, /<button disabled onclick="openCambiarTurno\('a_soon'/);
     assert.match(h.appEl.innerHTML, /<button disabled onclick="openCancelFlow\('a_soon'/);
 
@@ -447,6 +449,7 @@ test('M2.7 + M2.8: Bloqueo UI por minHours (<12 hs), cambio temporal de país y 
 
     // M2.8: Cambio temporal de país en Reservar -> muestra aviso "Tu residencia es España" y "Volver"
     h.app.setStudentTab('book');
+    assert.match(h.appEl.innerHTML, /Cambios y cancelaciones hasta 12 hs antes/);
     h.app.changeAgendaCountry('America/Mexico_City');
     assert.equal(h.app.state.viewTz, 'America/Mexico_City');
     assert.match(h.appEl.innerHTML, /Tu residencia es <strong>España<\/strong>/);

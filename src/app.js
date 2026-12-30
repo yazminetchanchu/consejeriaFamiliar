@@ -717,9 +717,9 @@ function getRemindersPanelHTML(a) {
     <div class="mt-5 flex flex-col gap-2.5">
       ${hasWa ? `
       <a href="${escHtml(waUrl)}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo WhatsApp con tu recordatorio para Flavia')"
-         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs font-semibold shadow-[0_8px_20px_-10px_rgba(37,211,102,0.65)] transition active:scale-[0.99]">
-        <span class="inline-flex items-center gap-2">${ICON.whatsapp}<span>Enviar recordatorio por WhatsApp a Flavia</span></span>
-        ${ICON.arrowRight}
+         class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white hover:bg-[#F4FBF6] border border-[#CBEBD6] hover:border-[#9AD9B0] text-xs font-medium text-[#2E1A47] hover:text-[#1D7A41] transition active:scale-[0.99]">
+        <span class="inline-flex items-center gap-2"><span class="text-[#25D366]">${ICON.whatsapp}</span><span>Enviar recordatorio por WhatsApp a Flavia</span></span>
+        <span class="text-muted">${ICON.arrowRight}</span>
       </a>` : ''}
       <a href="${escHtml(calUrl)}" target="_blank" rel="noopener noreferrer" onclick="toast('Abriendo Google Calendar con fecha y hora')"
          class="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white hover:bg-[#FAF6FD] border border-[#E5D7EF] hover:border-[#C3A6DF] text-xs font-medium text-[#2E1A47] hover:text-[#5B2E87] transition active:scale-[0.99]">
@@ -901,6 +901,10 @@ function refreshOpenModalFromLiveState(reasons) {
       toast('Este turno fue cancelado.', 'info');
       return;
     }
+    if (rDraft.by === 'student' && !ensureStudentCanModifyAppointment(a, 'cambiar')) {
+      closeModal();
+      return;
+    }
     if (reasons.has('busySlots') || reasons.has('appointments') || reasons.has('rules') || reasons.has('visibility')) {
       renderCambiarTurno();
     }
@@ -912,6 +916,10 @@ function refreshOpenModalFromLiveState(reasons) {
     if (!a || a.status === 'Cancelado') {
       closeModal();
       toast('Este turno ya fue cancelado.', 'info');
+      return;
+    }
+    if (cancelCtx.by === 'student' && !ensureStudentCanModifyAppointment(a, 'cancelar')) {
+      closeModal();
     }
     return;
   }
@@ -1993,16 +2001,29 @@ async function confirmStudentBooking(e) {
 
 // --- Cancelar / Baja / Última sesión ---
 let cancelCtx = { id: null, by: 'student' };
+function ensureStudentCanModifyAppointment(a, actionVerb = 'modificar') {
+  if (!a || a.status === 'Cancelado') {
+    toast('Este turno ya fue cancelado.', 'info');
+    return false;
+  }
+  if (!Number.isFinite(state.rules.minHours)) return true;
+  const check = canStudentModifyAppointment(a, state.rules.minHours);
+  if (!check.allowed) {
+    toast(
+      check.reason === 'cancelled'
+        ? 'Este turno ya fue cancelado.'
+        : `Faltan menos de ${state.rules.minHours} hs: no es posible ${actionVerb} desde el panel`,
+      check.reason === 'cancelled' ? 'info' : 'error'
+    );
+    return false;
+  }
+  return true;
+}
+
 function openCancelFlow(id, by) {
   const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
   if (!a || !st) { toast('No se encontró el turno seleccionado', 'error'); return; }
-  if (by === 'student' && Number.isFinite(state.rules.minHours)) {
-    const check = canStudentModifyAppointment(a, state.rules.minHours);
-    if (!check.allowed) {
-      toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cancelar desde el panel`, 'error');
-      return;
-    }
-  }
+  if (by === 'student' && !ensureStudentCanModifyAppointment(a, 'cancelar')) return;
   cancelCtx = { id, by };
   const tz = by === 'admin' ? ARG_TZ : (state.viewTz || a.tz || st.residenceTz || ARG_TZ), pC = parts(a.start, tz), m = countryMeta(tz);
   const isFija = a.modality === 'fija' && a.seriesId;
@@ -2066,6 +2087,11 @@ async function applyCancelFlow(e, id, by) {
   if (!requireOnlineForAction('cancelar el turno')) return;
   const a = state.appts.find(x => x.id === id), st = state.students.find(x => x.id === a?.studentId);
   if (!a || !st) { toast('No se encontró el turno a cancelar', 'error'); closeModal(); return; }
+  if (by === 'student' && !ensureStudentCanModifyAppointment(a, 'cancelar')) {
+    closeModal();
+    render({ silent: true });
+    return;
+  }
   const scope = document.querySelector('input[name="cscope"]:checked')?.value || 'one';
   const isLast = document.getElementById('c-last').checked;
   const note = document.getElementById('c-note').value.trim();
@@ -2127,10 +2153,7 @@ let rDraft = { id: null, date: null, by: 'student' };
 function openCambiarTurno(id, by) {
   const a = state.appts.find(x => x.id === id);
   if (!a) { toast('No se encontró el turno seleccionado', 'error'); return; }
-  if (by === 'student' && Number.isFinite(state.rules.minHours) && (new Date(a.start).getTime() - Date.now()) / 3600000 < state.rules.minHours) {
-    toast(`Faltan menos de ${state.rules.minHours} hs: no es posible cambiar desde el panel`, 'error');
-    return;
-  }
+  if (by === 'student' && !ensureStudentCanModifyAppointment(a, 'cambiar')) return;
   rDraft = { id, date: null, by };
   renderCambiarTurno();
 }
@@ -2212,6 +2235,13 @@ function confirmCambiarTurno(s, e, tz) {
 async function applyCambiarTurno(s, e, tz) {
   if (state.busy) return;
   if (!requireOnlineForAction('cambiar el horario')) return;
+  const currentAppt = state.appts.find(x => x.id === rDraft.id);
+  if (!currentAppt) { toast('No se encontró el turno a modificar', 'error'); closeModal(); return; }
+  if (rDraft.by === 'student' && !ensureStudentCanModifyAppointment(currentAppt, 'cambiar')) {
+    closeModal();
+    render({ silent: true });
+    return;
+  }
   state.busy = true;
   try {
     if (hasOverlap(s, e, rDraft.id, state.busySlots)) {
@@ -2229,7 +2259,12 @@ async function applyCambiarTurno(s, e, tz) {
       return;
     }
     const a = state.appts.find(x => x.id === rDraft.id);
-    if (!a) { toast('No se encontró el turno a modificar', 'error'); return; }
+    if (!a) { toast('No se encontró el turno a modificar', 'error'); closeModal(); return; }
+    if (rDraft.by === 'student' && !ensureStudentCanModifyAppointment(a, 'cambiar')) {
+      closeModal();
+      render({ silent: true });
+      return;
+    }
     const nextTz = rDraft.by === 'student' ? tz : a.tz;
 
     // Esperar confirmación real de la BD antes de actualizar la vista y cerrar el modal
@@ -3744,7 +3779,7 @@ function renderLanding() {
               <span class="h-px w-5 bg-[#F3CBBF]"></span>
             </div>
             <div class="text-sm font-medium text-[#2E1A47] pt-0.5">Gestión simple</div>
-            <p class="text-xs text-muted leading-relaxed">${hasDbRules && state.rules.minHours != null ? `Recordatorio por WhatsApp, calendario y cambios hasta ${state.rules.minHours} hs antes.` : 'Recordatorio por WhatsApp, calendario y gestión flexible de tus turnos.'}</p>
+            <p class="text-xs text-muted leading-relaxed">${hasDbRules && state.rules.minHours != null ? `Recordatorio por WhatsApp, calendario, cambios y cancelaciones hasta ${state.rules.minHours} hs antes.` : 'Recordatorio por WhatsApp, calendario y gestión flexible de tus turnos.'}</p>
           </div>
         </div>
       </section>
@@ -3988,9 +4023,11 @@ function getStudentHTML() {
       const isCancelled = a.status === 'Cancelado';
       const isPast = new Date(a.end).getTime() <= Date.now();
       const isMuted = isCancelled || isPast;
-      const hoursUntil = (new Date(a.start).getTime() - Date.now()) / 3600000;
-      const canModify = !isCancelled && (!hasMinHours || hoursUntil >= state.rules.minHours);
-      const isLockedSoon = !isCancelled && !isPast && hasMinHours && hoursUntil < state.rules.minHours;
+      const modCheck = hasMinHours
+        ? canStudentModifyAppointment(a, state.rules.minHours)
+        : { allowed: !isCancelled, reason: isCancelled ? 'cancelled' : null };
+      const canModify = !isPast && modCheck.allowed;
+      const isLockedSoon = !isCancelled && !isPast && hasMinHours && modCheck.reason === 'too_soon';
       const relDay = !isMuted ? relativeDayLabel(pC.date, effectiveViewTz) : '';
       const argDiffBadge = effectiveViewTz !== ARG_TZ ? formatDayOffsetBadge(calendarDayDiff(pC.date, pA.date)) : '';
 
@@ -4034,7 +4071,7 @@ function getStudentHTML() {
           ${isLockedSoon ? `
             <div class="mt-3 px-3 py-2 rounded-xl tint-clay border flex items-center gap-2 text-xs font-medium text-[#B54D3B]">
               ${ICON.clock}
-              <span>Faltan menos de ${state.rules.minHours} hs para la sesión · Los cambios online ya no están disponibles.</span>
+              <span>Faltan menos de ${state.rules.minHours} hs para la sesión · Los cambios y cancelaciones online ya no están disponibles.</span>
             </div>` : ''}
         </div>`;
     };
@@ -4044,7 +4081,7 @@ function getStudentHTML() {
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <h2 class="serif text-2xl sm:text-[1.75rem] text-[#2E1A47]">Mis turnos</h2>
-            <p class="text-xs text-muted mt-0.5">Semana en curso y próximos encuentros${hasMinHours ? ` · Cambios hasta ${state.rules.minHours} hs antes.` : '.'}</p>
+            <p class="text-xs text-muted mt-0.5">Semana en curso y próximos encuentros${hasMinHours ? ` · Cambios y cancelaciones hasta ${state.rules.minHours} hs antes.` : '.'}</p>
           </div>
           <select onchange="changeAgendaCountry(this.value)" class="field field-select w-full sm:w-auto min-h-[40px] text-xs px-3 py-2 rounded-xl font-medium">
             ${renderCountryOptionsHTML(effectiveViewTz)}
@@ -4092,7 +4129,7 @@ function getStudentHTML() {
 
           <div class="mt-3.5 sm:mt-4 space-y-2 text-xs text-secondary">
             <div class="hidden sm:flex items-start gap-2 text-muted"><span class="mt-0.5 shrink-0">${ICON.clock}</span><span class="leading-snug">Duración: ${state.rules.duration} minutos</span></div>
-            <div class="flex items-start gap-2 text-muted"><span class="mt-0.5 shrink-0">${ICON.info}</span><span class="leading-snug">Cambios hasta ${state.rules.minHours} hs antes</span></div>
+            <div class="flex items-start gap-2 text-muted"><span class="mt-0.5 shrink-0">${ICON.info}</span><span class="leading-snug">Cambios y cancelaciones hasta ${state.rules.minHours} hs antes</span></div>
           </div>
         </div>
 
