@@ -6,6 +6,10 @@ import {
   MAX_BLOCKED_DATES,
   MAX_COUNTRIES,
   COUNTRY_CATALOG,
+  getAllCountriesCatalog,
+  filterCountriesCatalog,
+  findCountryInCatalogByName,
+  resolveCountryByTz,
   normalizeCountryKey,
   isValidIanaTz,
   normalizeCountriesList,
@@ -519,4 +523,30 @@ test('Países: sin datos preestablecidos, catálogo válido y sin duplicados', (
   const onlySpain = normalizeCountriesList([{ name: 'España', tz: 'Europe/Madrid' }]);
   assert.deepEqual(onlySpain, [{ name: 'España', short: 'España', tz: 'Europe/Madrid' }]);
   assert.ok(onlySpain.length <= MAX_COUNTRIES);
+
+  // Catálogo mundial completo y búsqueda sin acentos ni distinción de mayúsculas
+  assert.ok(COUNTRY_CATALOG.length >= 195, `El catálogo debe incluir todos los países del mundo (tiene ${COUNTRY_CATALOG.length})`);
+  const all = getAllCountriesCatalog([{ name: 'Argentina', tz: ARG_TZ }]);
+  assert.equal(all.length, COUNTRY_CATALOG.length);
+  assert.ok(all.some((c) => c.name === 'Marruecos' && c.tz === 'Africa/Casablanca'));
+  assert.ok(all.some((c) => c.name === 'Egipto' && c.tz === 'Africa/Cairo'));
+  assert.ok(all.some((c) => c.name === 'Ucrania' && c.tz === 'Europe/Kyiv'));
+
+  // Búsqueda prioriza coincidencias al inicio e ignora tildes
+  const espanaMatches = filterCountriesCatalog('espana', all);
+  assert.equal(espanaMatches[0]?.name, 'España');
+  const peruMatches = filterCountriesCatalog('PERU', all);
+  assert.equal(peruMatches[0]?.name, 'Perú');
+  const arMatches = filterCountriesCatalog('ar', all);
+  assert.ok(arMatches.length >= 5);
+  assert.ok(normalizeCountryKey(arMatches[0].name).startsWith('ar'));
+  assert.deepEqual(filterCountriesCatalog('pais-inexistente-xyz', all), []);
+
+  // Coincidencia exacta por nombre y resolución de alias/subzonas IANA
+  assert.equal(findCountryInCatalogByName('  japon ', all)?.tz, 'Asia/Tokyo');
+  assert.equal(findCountryInCatalogByName('jap', all), null);
+  assert.equal(resolveCountryByTz('America/Buenos_Aires', all)?.tz, ARG_TZ);
+  assert.equal(resolveCountryByTz('America/Argentina/Cordoba', all)?.tz, ARG_TZ);
+  assert.equal(resolveCountryByTz('America/Los_Angeles', all)?.tz, 'America/New_York');
+  assert.equal(resolveCountryByTz('Europe/Kiev', all)?.tz, 'Europe/Kyiv');
 });
