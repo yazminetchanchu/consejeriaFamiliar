@@ -419,3 +419,55 @@ test('M3.5: Impacto de reglas en UI (Día bloqueado, Fuera de horario actual, ba
     cleanupFb();
   }
 });
+
+test('M3.7: Agregar un día u horario desde Horarios habilita turnos desde ese momento sin esperar minHours', async () => {
+  // Tomamos el día siguiente (mañana en Arg) con minHours=48 para que quede 100% dentro de la ventana de anticipación mínima
+  const now = new Date();
+  const todayArg = parts(now, ARG_TZ).date;
+  const tomorrowArg = addDays(todayArg, 1, ARG_TZ);
+  const tomorrowDow = getDowInTz(tomorrowArg, ARG_TZ);
+
+  const initialRules = makeTestRules({ minHours: 48, maxDays: 30 });
+  initialRules.weekly[tomorrowDow] = { on: false, blocks: [] };
+
+  const engine = createMockFirebaseEngine({
+    initialData: {
+      config: { rules: initialRules },
+      admins: { adm_1: { active: true } }
+    }
+  });
+  const { mod: fb, cleanup: cleanupFb } = await loadFirebaseModule({ engine });
+  const h = await loadAppModule({ backend: fb, manualRaf: true });
+
+  try {
+    await h.flushMicrotasks(8);
+    await h.app.hydrateSessionForUser({ uid: 'adm_1', email: 'admin@mail.com' });
+    await h.flushMicrotasks(8);
+
+    // Antes de agregar el día: mañana no tiene turnos libres para consultantes (ni admin)
+    assert.equal(
+      h.app.getFreeSlots(ARG_TZ, null, true).filter((s) => s.argDate === tomorrowArg).length,
+      0
+    );
+
+    // Admin activa el día de mañana y agrega franja 10:00-12:00
+    h.app.setAdminTab('settings');
+    await h.app.toggleWeeklyDay(tomorrowDow, true);
+    await h.app.addWeeklyBlock(tomorrowDow, '10:00', '12:00');
+    await h.flushMicrotasks(8);
+
+    // Se persisten immediateWindows en Firestore y el consultante (checkMinHours=true) ya ve los turnos de mañana
+    const saved = engine.getStoredDoc('config', 'rules');
+    assert.ok(Array.isArray(saved.immediateWindows) && saved.immediateWindows.length >= 1);
+    const tomorrowSlotsForStudent = h.app
+      .getFreeSlots(ARG_TZ, null, true)
+      .filter((s) => s.argDate === tomorrowArg);
+    assert.deepEqual(
+      tomorrowSlotsForStudent.map((s) => s.argTime),
+      ['10:00', '11:00']
+    );
+  } finally {
+    h.cleanup();
+    cleanupFb();
+  }
+});

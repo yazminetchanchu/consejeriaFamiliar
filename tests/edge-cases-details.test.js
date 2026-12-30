@@ -455,6 +455,20 @@ test('Detalles de firebase.js: sanitizeRulesForFirestore y formatFirebaseError c
       { name: 'España', tz: 'Europe/Madrid' },
       { name: 'Italia', tz: 'Europe/Rome' }
     ]);
+
+    // sanitizeRulesForFirestore omite immediateWindows si está vacío/expirado y fusiona ventanas futuras válidas
+    assert.equal('immediateWindows' in sanitized, false);
+    const sanitizedImmediate = fb.__fbTest.sanitizeRulesForFirestore({
+      ...makeTestRules(),
+      immediateWindows: [
+        { start: '2020-01-01T10:00:00.000Z', end: '2020-01-01T12:00:00.000Z' },
+        { start: '2099-05-01T15:00:00.000Z', end: '2099-05-01T17:00:00.000Z' },
+        { start: '2099-05-01T16:30:00.000Z', end: '2099-05-01T19:00:00.000Z' }
+      ]
+    });
+    assert.deepEqual(sanitizedImmediate.immediateWindows, [
+      { start: '2099-05-01T15:00:00.000Z', end: '2099-05-01T19:00:00.000Z' }
+    ]);
   } finally {
     cleanup();
   }

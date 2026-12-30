@@ -35,10 +35,12 @@ import {
   MAX_WEEKLY_BLOCKS,
   MAX_BLOCKED_DATES,
   MAX_COUNTRIES,
+  MAX_IMMEDIATE_WINDOWS,
   parts,
   toM,
   purgePastBlockedDates,
-  normalizeCountriesList
+  normalizeCountriesList,
+  normalizeImmediateWindows
 } from './domain.js';
 
 export const APP_ENV = import.meta.env.VITE_APP_ENV || import.meta.env.MODE || 'production';
@@ -342,6 +344,11 @@ function sanitizeRulesForFirestore(rules) {
     name: c.name,
     tz: c.tz
   }));
+  const immediateWindows = normalizeImmediateWindows(
+    rules.immediateWindows,
+    new Date(),
+    MAX_IMMEDIATE_WINDOWS
+  );
   const payload = {
     duration: Math.round(Number(rules.duration)),
     buffer: Math.round(Number(rules.buffer)),
@@ -356,6 +363,9 @@ function sanitizeRulesForFirestore(rules) {
   };
   if (countries.length > 0) {
     payload.countries = countries;
+  }
+  if (immediateWindows.length > 0) {
+    payload.immediateWindows = immediateWindows;
   }
   return payload;
 }
@@ -408,6 +418,7 @@ function normalizeClinicRulesDoc(snap) {
     whatsappNumber: String(data.whatsappNumber || '').replace(/\D/g, ''),
     blocked: Array.isArray(data.blocked) ? [...data.blocked] : [],
     countries: normalizeCountriesList(data.countries, MAX_COUNTRIES),
+    immediateWindows: normalizeImmediateWindows(data.immediateWindows, null, MAX_IMMEDIATE_WINDOWS),
     weekly
   };
 }

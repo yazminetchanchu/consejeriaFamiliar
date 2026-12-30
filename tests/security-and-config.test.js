@@ -46,6 +46,10 @@ test('Objetivo 5: Validación plana O(1) acotada de blocks (<=8), blocked (<=60)
     assert.match(rules, /function isValidCountriesList\(list\)[\s\S]*?list\.size\(\) >= 1[\s\S]*?list\.size\(\) <= 60/, `${filename} debe validar límites de countries`);
     assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidCountriesList\(data\.countries\)/);
 
+    // Validación plana acotada de data.immediateWindows opcional (1..60)
+    assert.match(rules, /function isValidImmediateWindowsList\(list\)[\s\S]*?list\.size\(\) >= 1[\s\S]*?list\.size\(\) <= 60/, `${filename} debe validar límites de immediateWindows`);
+    assert.match(rules, /function isValidConfigRules\(data\)[\s\S]*?isValidImmediateWindowsList\(data\.immediateWindows\)/);
+
     // Permisos completos de admin sobre todas las colecciones que impactan en BD
     assert.match(rules, /match \/config\/rules\s*\{[\s\S]*?allow create, update:\s*if isAdmin\(\) && isValidConfigRules\(request\.resource\.data\);/, `${filename} debe habilitar escritura de config/rules para admin`);
     assert.match(rules, /match \/appointments\/\{apptId\}\s*\{[\s\S]*?allow read:\s*if isAdmin\(\)[\s\S]*?allow create:[\s\S]*?isAdmin\(\)[\s\S]*?allow update:[\s\S]*?isAdmin\(\)[\s\S]*?allow delete:\s*if isAdmin\(\);/, `${filename} debe habilitar gestión completa de appointments para admin`);

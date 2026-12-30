@@ -3,7 +3,12 @@ import {
   MAX_WEEKLY_BLOCKS,
   MAX_BLOCKED_DATES,
   MAX_COUNTRIES,
+  MAX_IMMEDIATE_WINDOWS,
   COUNTRY_CATALOG,
+  getAllCountriesCatalog,
+  filterCountriesCatalog,
+  findCountryInCatalogByName,
+  resolveCountryByTz,
   DAYS_NAME,
   meta,
   isValidIanaTz,
@@ -49,6 +54,7 @@ import {
   hasWeeklyBlockOverlap,
   cloneRules,
   purgePastBlockedDates,
+  mergeImmediateWindowsForRulesChange,
   evaluateAppointmentAgainstRules,
   findAffectedAppointmentsForRulesChange
 } from './domain.js';
@@ -158,6 +164,8 @@ const ICON = {
   sun: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
   sunset: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v3M4.9 8.9l2.1 2.1M19.1 8.9l-2.1 2.1M3 16h18M6 20h12"/><path d="M8 16a4 4 0 0 1 8 0"/></svg>`,
   chevronRight: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`,
+  chevronDown: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`,
+  checkSm: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
   logOut: `<svg class="w-3.5 h-3.5 stroke-current shrink-0" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
   spinner: `<svg class="w-4 h-4 animate-spin shrink-0" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="9.5" stroke="currentColor" stroke-width="2.5"/><path class="opacity-90" fill="currentColor" d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5h-2.5A7 7 0 0 0 12 5V2.5z"/></svg>`
 };
@@ -304,8 +312,313 @@ function getActiveCountries() {
   return normalizeCountriesList(state.rules?.countries, MAX_COUNTRIES);
 }
 
+function getAllCountries() {
+  return getAllCountriesCatalog(getActiveCountries());
+}
+
 function countryMeta(tz) {
   return meta(tz, getActiveCountries());
+}
+
+// --- Selector buscable de países del mundo (todos los países, independiente de los configurados por admin) ---
+const _countryPickerState = new Map();
+
+function getCountryPickerEntry(id) {
+  let entry = _countryPickerState.get(id);
+  if (!entry) {
+    entry = { open: false, activeIdx: -1, matches: [], blurTimer: null };
+    _countryPickerState.set(id, entry);
+  }
+  return entry;
+}
+
+function syncCountryPickerControls(id, hasText) {
+  const clearBtn = document.getElementById(`${id}-clear`);
+  const toggleBtn = document.getElementById(`${id}-toggle`);
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !hasText);
+    clearBtn.classList.toggle('flex', hasText);
+  }
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('hidden', hasText);
+    toggleBtn.classList.toggle('flex', !hasText);
+  }
+}
+
+function renderCountryPickerOptions(id, query, syncRegDraft = false) {
+  const listbox = document.getElementById(`${id}-listbox`);
+  const searchEl = document.getElementById(`${id}-search`);
+  const hiddenEl = document.getElementById(id);
+  if (!listbox) return;
+
+  const entry = getCountryPickerEntry(id);
+  const allCountries = getAllCountries();
+  const selectedTz = String(hiddenEl?.value || '').trim();
+  const matches = filterCountriesCatalog(query, allCountries);
+  entry.matches = matches;
+  entry.open = true;
+
+  if (matches.length === 0) {
+    entry.activeIdx = -1;
+    listbox.innerHTML = '<div class="px-3.5 py-3 text-xs text-muted text-center">No se encontró ningún país</div>';
+  } else {
+    const cleanQuery = String(query || '').trim();
+    const selIdx = selectedTz ? matches.findIndex(c => c.tz === selectedTz) : -1;
+    entry.activeIdx = (!cleanQuery && selIdx >= 0) ? selIdx : 0;
+    listbox.innerHTML = matches.map((c, idx) => {
+      const isSelected = c.tz === selectedTz;
+      const isActive = idx === entry.activeIdx;
+      return `<button type="button" role="option" data-country-idx="${idx}" data-country-tz="${escHtml(c.tz)}" aria-selected="${isSelected ? 'true' : 'false'}"
+        onmousedown="event.preventDefault(); selectCountryPicker('${escHtml(id)}', '${escHtml(c.tz)}', ${syncRegDraft ? 'true' : 'false'})"
+        class="w-full text-left px-3.5 py-2 text-sm flex items-center justify-between gap-2 transition ${isActive ? 'bg-[#F5ECFB] text-[#5B2E87]' : 'text-[#2E1A47] hover:bg-[#FAF6FD]'} ${isSelected ? 'font-semibold' : 'font-normal'}">
+        <span class="truncate">${escHtml(c.name)}</span>
+        ${isSelected ? `<span class="text-[#6D3B9E] shrink-0">${ICON.checkSm}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+
+  listbox.hidden = false;
+  listbox.classList.remove('hidden');
+  if (searchEl) searchEl.setAttribute('aria-expanded', 'true');
+  if (typeof listbox.scrollIntoView === 'function') {
+    listbox.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function updateCountryPickerHighlight(id) {
+  const listbox = document.getElementById(`${id}-listbox`);
+  if (!listbox || typeof listbox.querySelectorAll !== 'function') return;
+  const entry = getCountryPickerEntry(id);
+  const options = listbox.querySelectorAll('[role="option"]');
+  options.forEach((btn, idx) => {
+    const isActive = idx === entry.activeIdx;
+    btn.classList.toggle('bg-[#F5ECFB]', isActive);
+    btn.classList.toggle('text-[#5B2E87]', isActive);
+    btn.classList.toggle('text-[#2E1A47]', !isActive);
+    if (isActive && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ block: 'nearest' });
+    }
+  });
+}
+
+function openCountryPicker(id, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) {
+    clearTimeout(entry.blurTimer);
+    entry.blurTimer = null;
+  }
+  const searchEl = document.getElementById(`${id}-search`);
+  const hiddenEl = document.getElementById(id);
+  const rawSearch = String(searchEl?.value || '');
+  const selectedTz = String(hiddenEl?.value || '').trim();
+  const selectedCountry = selectedTz ? resolveCountryByTz(selectedTz, getAllCountries()) : null;
+  // Si ya hay un país seleccionado y coincide con el texto visible, mostrar toda la lista para facilitar el cambio
+  const query = (selectedCountry && rawSearch.trim() === selectedCountry.name) ? '' : rawSearch;
+  renderCountryPickerOptions(id, query, syncRegDraft);
+}
+
+function toggleCountryPicker(id, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.open) {
+    closeCountryPicker(id, syncRegDraft);
+    return;
+  }
+  const searchEl = document.getElementById(`${id}-search`);
+  if (searchEl && typeof searchEl.focus === 'function') searchEl.focus();
+  openCountryPicker(id, syncRegDraft);
+}
+
+function onCountryPickerInput(id, rawValue, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) {
+    clearTimeout(entry.blurTimer);
+    entry.blurTimer = null;
+  }
+  const val = String(rawValue || '');
+  syncCountryPickerControls(id, Boolean(val.trim()));
+  const exact = findCountryInCatalogByName(val, getAllCountries());
+  const hiddenEl = document.getElementById(id);
+  if (hiddenEl) hiddenEl.value = exact ? exact.tz : '';
+  if (syncRegDraft) {
+    state.regDraft = { ...(state.regDraft || {}), residenceTz: exact ? exact.tz : '' };
+  }
+  renderCountryPickerOptions(id, val, syncRegDraft);
+}
+
+function selectCountryPicker(id, tz, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) {
+    clearTimeout(entry.blurTimer);
+    entry.blurTimer = null;
+  }
+  const allCountries = getAllCountries();
+  const found = resolveCountryByTz(tz, allCountries) || (isValidIanaTz(tz) ? { name: countryMeta(tz).name, tz } : null);
+  if (!found) return;
+  const hiddenEl = document.getElementById(id);
+  const searchEl = document.getElementById(`${id}-search`);
+  if (hiddenEl) hiddenEl.value = found.tz;
+  if (searchEl) searchEl.value = found.name;
+  syncCountryPickerControls(id, true);
+  if (syncRegDraft) {
+    state.regDraft = { ...(state.regDraft || {}), residenceTz: found.tz };
+  }
+  closeCountryPicker(id, syncRegDraft, { skipAutoResolve: true });
+}
+
+function clearCountryPicker(id, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) {
+    clearTimeout(entry.blurTimer);
+    entry.blurTimer = null;
+  }
+  const hiddenEl = document.getElementById(id);
+  const searchEl = document.getElementById(`${id}-search`);
+  if (hiddenEl) hiddenEl.value = '';
+  if (searchEl) {
+    searchEl.value = '';
+    if (typeof searchEl.focus === 'function') searchEl.focus();
+  }
+  syncCountryPickerControls(id, false);
+  if (syncRegDraft) {
+    state.regDraft = { ...(state.regDraft || {}), residenceTz: '' };
+  }
+  renderCountryPickerOptions(id, '', syncRegDraft);
+}
+
+function onCountryPickerKeydown(e, id, syncRegDraft = false) {
+  const key = e?.key;
+  if (!key) return;
+  const entry = getCountryPickerEntry(id);
+  if (key === 'ArrowDown') {
+    e.preventDefault();
+    if (!entry.open) {
+      openCountryPicker(id, syncRegDraft);
+      return;
+    }
+    if (entry.matches.length > 0) {
+      entry.activeIdx = (entry.activeIdx + 1) % entry.matches.length;
+      updateCountryPickerHighlight(id);
+    }
+  } else if (key === 'ArrowUp') {
+    e.preventDefault();
+    if (!entry.open) {
+      openCountryPicker(id, syncRegDraft);
+      return;
+    }
+    if (entry.matches.length > 0) {
+      entry.activeIdx = (entry.activeIdx - 1 + entry.matches.length) % entry.matches.length;
+      updateCountryPickerHighlight(id);
+    }
+  } else if (key === 'Enter') {
+    if (entry.open && entry.matches.length > 0) {
+      e.preventDefault();
+      const target = entry.matches[entry.activeIdx >= 0 ? entry.activeIdx : 0];
+      if (target) selectCountryPicker(id, target.tz, syncRegDraft);
+    }
+  } else if (key === 'Escape') {
+    if (entry.open) {
+      e.preventDefault();
+      closeCountryPicker(id, syncRegDraft);
+    }
+  }
+}
+
+function closeCountryPicker(id, syncRegDraft = false, { skipAutoResolve = false } = {}) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) {
+    clearTimeout(entry.blurTimer);
+    entry.blurTimer = null;
+  }
+  entry.open = false;
+  const listbox = document.getElementById(`${id}-listbox`);
+  const searchEl = document.getElementById(`${id}-search`);
+  const hiddenEl = document.getElementById(id);
+  if (listbox) {
+    listbox.hidden = true;
+    listbox.classList.add('hidden');
+  }
+  if (searchEl) searchEl.setAttribute('aria-expanded', 'false');
+
+  if (!skipAutoResolve && hiddenEl && searchEl && !String(hiddenEl.value || '').trim()) {
+    const exact = findCountryInCatalogByName(searchEl.value, getAllCountries());
+    if (exact) {
+      hiddenEl.value = exact.tz;
+      searchEl.value = exact.name;
+      syncCountryPickerControls(id, true);
+      if (syncRegDraft) {
+        state.regDraft = { ...(state.regDraft || {}), residenceTz: exact.tz };
+      }
+    }
+  }
+}
+
+function closeCountryPickerDeferred(id, syncRegDraft = false) {
+  const entry = getCountryPickerEntry(id);
+  if (entry.blurTimer) clearTimeout(entry.blurTimer);
+  entry.blurTimer = setTimeout(() => {
+    entry.blurTimer = null;
+    closeCountryPicker(id, syncRegDraft);
+  }, 120);
+}
+
+function readCountryPickerValue(id) {
+  const hiddenEl = document.getElementById(id);
+  const direct = String(hiddenEl?.value || '').trim();
+  if (direct) return direct;
+  const searchEl = document.getElementById(`${id}-search`);
+  const typed = String(searchEl?.value || '').trim();
+  if (!typed) return '';
+  const exact = findCountryInCatalogByName(typed, getAllCountries());
+  if (exact) {
+    if (hiddenEl) hiddenEl.value = exact.tz;
+    if (searchEl) searchEl.value = exact.name;
+    return exact.tz;
+  }
+  return '';
+}
+
+function renderCountrySearchPickerHTML({
+  id,
+  selectedTz = '',
+  placeholder = 'Buscar país... (ej. Argentina, España)',
+  inputClass = 'field w-full min-h-[44px] pl-9 pr-10 py-2.5 rounded-xl text-sm',
+  syncRegDraft = false
+}) {
+  const allCountries = getAllCountries();
+  const resolved = selectedTz
+    ? (resolveCountryByTz(selectedTz, allCountries) || (isValidIanaTz(selectedTz) ? { name: countryMeta(selectedTz).name, tz: selectedTz } : null))
+    : null;
+  const valueTz = resolved ? resolved.tz : '';
+  const labelName = resolved ? resolved.name : '';
+  const syncFlag = syncRegDraft ? 'true' : 'false';
+
+  return `
+    <div id="${escHtml(id)}-picker" class="relative">
+      <input id="${escHtml(id)}" type="hidden" value="${escHtml(valueTz)}" />
+      <div class="relative">
+        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted">${ICON.search}</span>
+        <input id="${escHtml(id)}-search" type="text" role="combobox" autocomplete="off" required
+          aria-autocomplete="list" aria-expanded="false" aria-controls="${escHtml(id)}-listbox"
+          value="${escHtml(labelName)}"
+          placeholder="${escHtml(placeholder)}"
+          onfocus="openCountryPicker('${escHtml(id)}', ${syncFlag})"
+          oninput="onCountryPickerInput('${escHtml(id)}', this.value, ${syncFlag})"
+          onkeydown="onCountryPickerKeydown(event, '${escHtml(id)}', ${syncFlag})"
+          onblur="closeCountryPickerDeferred('${escHtml(id)}', ${syncFlag})"
+          class="${inputClass}" />
+        <button id="${escHtml(id)}-clear" type="button"
+          onmousedown="event.preventDefault(); clearCountryPicker('${escHtml(id)}', ${syncFlag})"
+          aria-label="Limpiar búsqueda de país"
+          class="${labelName ? 'flex' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.x}</button>
+        <button id="${escHtml(id)}-toggle" type="button"
+          onmousedown="event.preventDefault(); toggleCountryPicker('${escHtml(id)}', ${syncFlag})"
+          aria-label="Mostrar lista de países"
+          class="${labelName ? 'hidden' : 'flex'} absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg items-center justify-center text-muted hover:text-[#5B2E87] hover:bg-[#F7F1FC] transition">${ICON.chevronDown}</button>
+      </div>
+      <div id="${escHtml(id)}-listbox" role="listbox" aria-label="Países disponibles" hidden
+        class="hidden absolute left-0 right-0 top-full mt-1.5 z-40 bg-white border border-[#DECBE9] rounded-xl shadow-[0_14px_32px_-12px_rgba(46,26,71,0.24)] max-h-56 overflow-y-auto overscroll-contain thin-scroll py-1">
+      </div>
+    </div>`;
 }
 
 function renderCountryOptionsHTML(selectedTz, { excludeArg = false, includePlaceholder = false } = {}) {
@@ -369,6 +682,25 @@ function ensureBookingIdempotencyKey() {
   return state.bookingIdempotencyKey;
 }
 
+const WEEKLY_TIME_START_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+const WEEKLY_TIME_END_RE = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
+const _weeklyBlockDrafts = new Map();
+
+function hasDirtyWeeklyBlockDrafts() {
+  return _weeklyBlockDrafts.size > 0;
+}
+
+function clearWeeklyBlockDrafts() {
+  _weeklyBlockDrafts.clear();
+}
+
+function clearWeeklyBlockDraftsForDay(day) {
+  const prefix = `${day}:`;
+  for (const key of [..._weeklyBlockDrafts.keys()]) {
+    if (key.startsWith(prefix)) _weeklyBlockDrafts.delete(key);
+  }
+}
+
 function hasActiveHold() {
   return Boolean(
     state.busy ||
@@ -376,6 +708,7 @@ function hasActiveHold() {
     _registering ||
     state.bookingSlot ||
     state.uncertainBooking ||
+    hasDirtyWeeklyBlockDrafts() ||
     _activeModal.type === 'cambiarTurno' ||
     _activeModal.type === 'cancelFlow' ||
     _activeModal.type === 'adminAgendar'
@@ -512,10 +845,18 @@ function applyPendingBuildUpdateIfSafe() {
 async function persistCandidateRules(candidateRules, successMsg, rerender = true) {
   if (state.busy) return false;
   if (!requireOnlineForAction('guardar la configuración')) return false;
+  const now = new Date();
   const normalized = cloneRules(candidateRules);
-  const todayArg = parts(new Date(), ARG_TZ).date;
+  const todayArg = parts(now, ARG_TZ).date;
   normalized.blocked = purgePastBlockedDates(normalized.blocked, todayArg, MAX_BLOCKED_DATES);
   normalized.countries = normalizeCountriesList(normalized.countries, MAX_COUNTRIES);
+  const prevRulesForDiff = state.rulesLoadedFromDb ? state.rules : emptyRules();
+  normalized.immediateWindows = mergeImmediateWindowsForRulesChange({
+    prevRules: prevRulesForDiff,
+    nextRules: normalized,
+    now,
+    maxCount: MAX_IMMEDIATE_WINDOWS
+  });
 
   const validation = validateRulesForSave(normalized);
   if (!validation.ok) {
@@ -532,6 +873,7 @@ async function persistCandidateRules(candidateRules, successMsg, rerender = true
     state.rules = saved || normalized;
     state.rulesLoadedFromDb = true;
     state.rulesDraft = null;
+    clearWeeklyBlockDrafts();
     _rulesServerChecked = true;
     if (!state.viewTz && state.rules.countries.length > 0) {
       state.viewTz = state.rules.countries.some(c => c.tz === detectedTz)
@@ -889,6 +1231,7 @@ function stopWorkspaceListeners() {
   }
   _adminRawStudents = [];
   _adminNotesMap = new Map();
+  clearWeeklyBlockDrafts();
 }
 
 function refreshOpenModalFromLiveState(reasons) {
@@ -1013,12 +1356,18 @@ function flushLiveRender() {
     (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')
   );
 
-  if (editingInApp) {
-    if (activeEl.id === 'admin-patients-search' && patchAdminPatientsInPlace()) {
+  const editingWeeklyDraft = Boolean(
+    state.session?.role === 'admin' &&
+    state.adminTab === 'settings' &&
+    hasDirtyWeeklyBlockDrafts()
+  );
+
+  if (editingInApp || editingWeeklyDraft) {
+    if (activeEl?.id === 'admin-patients-search' && patchAdminPatientsInPlace()) {
       refreshOpenModalFromLiveState(reasons);
       return;
     }
-    if (activeEl.id === 'f-note') {
+    if (activeEl?.id === 'f-note') {
       state.bookingNote = activeEl.value;
       const selStart = activeEl.selectionStart;
       const selEnd = activeEl.selectionEnd;
@@ -1607,7 +1956,7 @@ async function handleRegister(e) {
     const lastName = document.getElementById('reg-last').value.trim();
     const email = document.getElementById('reg-email').value.trim().toLowerCase();
     const birthDate = document.getElementById('reg-birth').value;
-    const residenceTz = document.getElementById('reg-tz').value;
+    const residenceTz = readCountryPickerValue('reg-tz');
 
     state.regDraft = { firstName, lastName, dni: rawDni, birthDate, email, residenceTz };
 
@@ -1737,7 +2086,7 @@ async function saveStudentProfile(e) {
   const st = currentStudent();
   if (!st) { toast('No se pudo cargar tu perfil. Vuelve a iniciar sesión.', 'error'); return; }
   const email = document.getElementById('prof-email').value.trim().toLowerCase();
-  const residenceTz = document.getElementById('prof-tz').value;
+  const residenceTz = readCountryPickerValue('prof-tz');
   if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
   if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
 
@@ -2604,6 +2953,7 @@ function openRulesImpactModal({ impact, changeTitle }) {
 
 function cancelRulesImpactModal() {
   _pendingRulesImpact = null;
+  clearWeeklyBlockDrafts();
   closeModal();
   render();
 }
@@ -2639,8 +2989,45 @@ async function confirmRulesImpactSave(goToAgenda = true) {
   }
 }
 
+function applyPendingWeeklyBlockDraftsToRules(rulesObj) {
+  if (_weeklyBlockDrafts.size === 0) return { ok: true };
+  const touchedDays = new Set();
+  for (const [key, val] of _weeklyBlockDrafts.entries()) {
+    const [dayStr, idxStr] = key.split(':');
+    const day = Number(dayStr);
+    const idx = Number(idxStr);
+    const blocks = rulesObj.weekly?.[day]?.blocks;
+    if (!Array.isArray(blocks) || !blocks[idx]) continue;
+    const nextStart = String(val?.start || '').trim();
+    const nextEnd = String(val?.end || '').trim();
+    if (!WEEKLY_TIME_START_RE.test(nextStart) || !WEEKLY_TIME_END_RE.test(nextEnd)) {
+      return { ok: false, error: `Ingresa un horario válido en ${DAYS_NAME[day]}` };
+    }
+    if (toM(nextStart) >= toM(nextEnd)) {
+      return { ok: false, error: `En ${DAYS_NAME[day]}, la hora de inicio debe ser anterior a la hora de fin` };
+    }
+    blocks[idx] = { start: nextStart, end: nextEnd };
+    touchedDays.add(day);
+  }
+  for (const day of touchedDays) {
+    const blocks = rulesObj.weekly[day].blocks;
+    for (let i = 0; i < blocks.length; i++) {
+      if (hasWeeklyBlockOverlap(blocks, blocks[i], i)) {
+        return { ok: false, error: `Hay franjas superpuestas en ${DAYS_NAME[day]}` };
+      }
+    }
+    blocks.sort((a, c) => toM(a.start) - toM(c.start));
+  }
+  return { ok: true };
+}
+
 async function saveInitialRulesConfig() {
   const draft = cloneRules(getEditableRules());
+  const pendingRes = applyPendingWeeklyBlockDraftsToRules(draft);
+  if (!pendingRes.ok) {
+    toast(pendingRes.error, 'error');
+    return;
+  }
   const waInput = document.getElementById('wa-num-input');
   if (waInput && waInput.value.trim()) {
     draft.whatsappNumber = waInput.value.replace(/\D/g, '');
@@ -2734,6 +3121,7 @@ async function toggleWeeklyDay(day, checked) {
   if (!state.rulesLoadedFromDb) {
     const draft = cloneRules(getEditableRules());
     draft.weekly[day].on = checked;
+    clearWeeklyBlockDraftsForDay(day);
     state.rulesDraft = draft;
     render({ silent: true });
     return;
@@ -2749,13 +3137,134 @@ async function toggleWeeklyDay(day, checked) {
     successMsg: `Agenda de ${DAYS_NAME[day]} guardada y confirmada`
   });
 }
+function syncWeeklyBlockRowUi(day, idx, isDirty) {
+  const rowEl = document.getElementById(`block-row-${day}-${idx}`);
+  const saveEl = document.getElementById(`block-save-${day}-${idx}`);
+  const cancelEl = document.getElementById(`block-cancel-${day}-${idx}`);
+  const removeEl = document.getElementById(`block-remove-${day}-${idx}`);
+  const highlightClasses = ['p-1.5', '-mx-1.5', 'bg-[#FAF7FC]', 'border', 'border-[#DECBE9]'];
+  if (rowEl?.classList) {
+    for (const cls of highlightClasses) {
+      if (isDirty) rowEl.classList.add(cls);
+      else rowEl.classList.remove(cls);
+    }
+  }
+  if (saveEl?.classList) {
+    if (isDirty) saveEl.classList.remove('hidden');
+    else saveEl.classList.add('hidden');
+  }
+  if (cancelEl?.classList) {
+    if (isDirty) cancelEl.classList.remove('hidden');
+    else cancelEl.classList.add('hidden');
+  }
+  if (removeEl?.classList) {
+    if (isDirty) removeEl.classList.add('hidden');
+    else removeEl.classList.remove('hidden');
+  }
+}
+function onWeeklyBlockDraftChange(day, idx) {
+  const source = getEditableRules();
+  const b = source.weekly[day]?.blocks?.[idx];
+  if (!b) return;
+  const startEl = document.getElementById(`block-start-${day}-${idx}`);
+  const endEl = document.getElementById(`block-end-${day}-${idx}`);
+  const nextStart = startEl ? String(startEl.value || '').trim() : b.start;
+  const nextEnd = endEl ? String(endEl.value || '').trim() : b.end;
+  const key = `${day}:${idx}`;
+  const isDirty = nextStart !== b.start || nextEnd !== b.end;
+  if (isDirty) {
+    _weeklyBlockDrafts.set(key, { start: nextStart, end: nextEnd });
+  } else {
+    _weeklyBlockDrafts.delete(key);
+  }
+  syncWeeklyBlockRowUi(day, idx, isDirty);
+}
+function onWeeklyBlockKeydown(ev, day, idx) {
+  if (!ev) return;
+  if (ev.key === 'Enter') {
+    ev.preventDefault?.();
+    saveWeeklyBlock(day, idx);
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault?.();
+    cancelWeeklyBlockEdit(day, idx);
+  }
+}
+function cancelWeeklyBlockEdit(day, idx) {
+  const source = getEditableRules();
+  const b = source.weekly[day]?.blocks?.[idx];
+  _weeklyBlockDrafts.delete(`${day}:${idx}`);
+  if (b) {
+    const startEl = document.getElementById(`block-start-${day}-${idx}`);
+    const endEl = document.getElementById(`block-end-${day}-${idx}`);
+    if (startEl) startEl.value = b.start;
+    if (endEl) endEl.value = b.end;
+  }
+  syncWeeklyBlockRowUi(day, idx, false);
+  if (_deferredLiveRender && !hasDirtyWeeklyBlockDrafts()) {
+    const reasons = [..._deferredReasons];
+    _deferredLiveRender = false;
+    _deferredReasons.clear();
+    reasons.forEach(r => _liveRenderReasons.add(r));
+    scheduleLiveRender('deferred-flush');
+  }
+}
+async function saveWeeklyBlock(day, idx, explicitStart = null, explicitEnd = null) {
+  const source = getEditableRules();
+  const blocks = source.weekly[day]?.blocks || [];
+  const b = blocks[idx];
+  if (!b) { toast('No se encontró la franja horaria', 'error'); render(); return; }
+  const draft = _weeklyBlockDrafts.get(`${day}:${idx}`);
+  const startEl = document.getElementById(`block-start-${day}-${idx}`);
+  const endEl = document.getElementById(`block-end-${day}-${idx}`);
+  const nextStart = explicitStart !== null
+    ? String(explicitStart).trim()
+    : String(startEl?.value ?? draft?.start ?? b.start).trim();
+  const nextEnd = explicitEnd !== null
+    ? String(explicitEnd).trim()
+    : String(endEl?.value ?? draft?.end ?? b.end).trim();
+  if (!WEEKLY_TIME_START_RE.test(nextStart) || !WEEKLY_TIME_END_RE.test(nextEnd)) {
+    toast('Ingresa un horario válido', 'error');
+    return;
+  }
+  if (toM(nextStart) >= toM(nextEnd)) {
+    toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
+    return;
+  }
+  if (hasWeeklyBlockOverlap(blocks, { start: nextStart, end: nextEnd }, idx)) {
+    toast('Este bloque se superpone con otro horario del mismo día', 'error');
+    return;
+  }
+  if (nextStart === b.start && nextEnd === b.end) {
+    cancelWeeklyBlockEdit(day, idx);
+    return;
+  }
+  const candidate = cloneRules(source);
+  candidate.weekly[day].blocks[idx] = { start: nextStart, end: nextEnd };
+  candidate.weekly[day].blocks.sort((a, c) => toM(a.start) - toM(c.start));
+  if (!state.rulesLoadedFromDb) {
+    clearWeeklyBlockDraftsForDay(day);
+    state.rulesDraft = candidate;
+    render({ silent: true });
+    return;
+  }
+  await proposeRulesChange(candidate, {
+    changeTitle: `Ajustar horario de ${DAYS_NAME[day]}`,
+    successMsg: 'Horario guardado y confirmado',
+    rerender: true
+  });
+}
 async function updateWeeklyBlockTime(day, idx, field, val) {
   const source = getEditableRules();
   const blocks = source.weekly[day]?.blocks || [];
   const b = blocks[idx];
   if (!b || !val) { toast('Ingresa un horario válido', 'error'); render(); return; }
-  const nextStart = field === 'start' ? val : b.start;
-  const nextEnd = field === 'end' ? val : b.end;
+  const nextStart = field === 'start' ? String(val).trim() : b.start;
+  const nextEnd = field === 'end' ? String(val).trim() : b.end;
+  if (!WEEKLY_TIME_START_RE.test(nextStart) || !WEEKLY_TIME_END_RE.test(nextEnd)) {
+    toast('Ingresa un horario válido', 'error');
+    render();
+    return;
+  }
   if (toM(nextStart) >= toM(nextEnd)) {
     toast('La hora de inicio debe ser anterior a la hora de fin', 'error');
     render();
@@ -2767,8 +3276,10 @@ async function updateWeeklyBlockTime(day, idx, field, val) {
     return;
   }
   const candidate = cloneRules(source);
-  candidate.weekly[day].blocks[idx][field] = val;
+  candidate.weekly[day].blocks[idx] = { start: nextStart, end: nextEnd };
+  candidate.weekly[day].blocks.sort((a, c) => toM(a.start) - toM(c.start));
   if (!state.rulesLoadedFromDb) {
+    clearWeeklyBlockDraftsForDay(day);
     state.rulesDraft = candidate;
     render({ silent: true });
     return;
@@ -2784,6 +3295,7 @@ async function removeWeeklyBlock(day, idx) {
   const candidate = cloneRules(source);
   candidate.weekly[day].blocks.splice(idx, 1);
   if (!state.rulesLoadedFromDb) {
+    clearWeeklyBlockDraftsForDay(day);
     state.rulesDraft = candidate;
     render({ silent: true });
     return;
@@ -2830,9 +3342,7 @@ async function addWeeklyBlock(day, explicitStart = null, explicitEnd = null) {
   const endVal = explicitEnd !== null
     ? String(explicitEnd).trim()
     : String(document.getElementById(`new-block-end-${day}`)?.value || '').trim();
-  const timeStartRe = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
-  const timeEndRe = /^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/;
-  if (!timeStartRe.test(startVal) || !timeEndRe.test(endVal)) {
+  if (!WEEKLY_TIME_START_RE.test(startVal) || !WEEKLY_TIME_END_RE.test(endVal)) {
     toast('Indica hora de inicio y fin válidas para agregar el bloque', 'error');
     return;
   }
@@ -2849,6 +3359,7 @@ async function addWeeklyBlock(day, explicitStart = null, explicitEnd = null) {
   candidate.weekly[day].blocks.push(candidateBlock);
   candidate.weekly[day].blocks.sort((a, b) => toM(a.start) - toM(b.start));
   if (!state.rulesLoadedFromDb) {
+    clearWeeklyBlockDraftsForDay(day);
     state.rulesDraft = candidate;
     render({ silent: true });
     return;
@@ -2929,8 +3440,7 @@ function removeAdminCountry(tz) {
 function openAdminCreateStudent() {
   if (state.session?.role !== 'admin') return;
   const todayDateStr = parts(new Date(), ARG_TZ).date;
-  const activeCountries = getActiveCountries();
-  const defaultTz = activeCountries.some(c => c.tz === ARG_TZ) ? ARG_TZ : '';
+  const defaultTz = resolveCountryByTz(detectedTz, getAllCountries())?.tz || '';
   openModal(`
     <form onsubmit="handleAdminCreateStudent(event)" class="p-6">
       <div class="flex justify-between items-start gap-3 pb-4 border-b border-hairline">
@@ -2967,10 +3477,13 @@ function openAdminCreateStudent() {
           <input id="adm-reg-email" type="email" autocomplete="email" required placeholder="correo@ejemplo.com" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
         </div>
         <div>
-          <label for="adm-reg-tz" class="block text-xs font-medium text-secondary mb-1">País de residencia</label>
-          <select id="adm-reg-tz" required class="field field-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm">
-            ${renderCountryOptionsHTML(defaultTz, { includePlaceholder: true })}
-          </select>
+          <label for="adm-reg-tz-search" class="block text-xs font-medium text-secondary mb-1">País de residencia</label>
+          ${renderCountrySearchPickerHTML({
+    id: 'adm-reg-tz',
+    selectedTz: defaultTz,
+    placeholder: 'Buscar país... (ej. Argentina, España)',
+    inputClass: 'field w-full min-h-[44px] pl-9 pr-10 py-2.5 rounded-xl text-sm'
+  })}
         </div>
       </div>
       <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 mt-6">
@@ -2995,7 +3508,7 @@ async function handleAdminCreateStudent(e) {
   const dni = normalizeDni(rawDni);
   const birthDate = document.getElementById('adm-reg-birth')?.value || '';
   const email = (document.getElementById('adm-reg-email')?.value || '').trim().toLowerCase();
-  const residenceTz = document.getElementById('adm-reg-tz')?.value || '';
+  const residenceTz = readCountryPickerValue('adm-reg-tz');
 
   if (!firstName || !lastName) { toast('Completa el nombre y apellido', 'error'); return; }
   if (dni.length < 6 || dni.length > 15) { toast('Ingresa un DNI válido (6 a 15 dígitos, sin puntos)', 'error'); return; }
@@ -3099,10 +3612,13 @@ function openFicha(id) {
             <input id="ficha-email" type="email" required value="${escHtml(p.email)}" class="field w-full min-h-[42px] px-3 py-2 rounded-xl text-sm" />
           </div>
           <div>
-            <label class="block text-[11px] font-medium text-muted mb-1">País de residencia</label>
-            <select id="ficha-tz" class="field field-select w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-medium">
-              ${renderCountryOptionsHTML(p.residenceTz)}
-            </select>
+            <label for="ficha-tz-search" class="block text-[11px] font-medium text-muted mb-1">País de residencia</label>
+            ${renderCountrySearchPickerHTML({
+        id: 'ficha-tz',
+        selectedTz: p.residenceTz,
+        placeholder: 'Buscar país...',
+        inputClass: 'field w-full min-h-[42px] pl-9 pr-9 py-2 rounded-xl text-xs font-medium'
+      })}
           </div>
         </div>
         <button type="submit" class="btn-primary w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium">Guardar datos</button>
@@ -3145,7 +3661,7 @@ async function saveAdminStudentData(e, id) {
   const p = state.students.find(x => x.id === id);
   if (!p) { toast('No se encontró el consultante seleccionado', 'error'); return; }
   const email = document.getElementById('ficha-email').value.trim().toLowerCase();
-  const residenceTz = document.getElementById('ficha-tz').value;
+  const residenceTz = readCountryPickerValue('ficha-tz');
   if (!isValidEmail(email)) { toast('Ingresa un correo electrónico válido', 'error'); return; }
   if (!residenceTz || !isValidIanaTz(residenceTz)) { toast('Selecciona un país de residencia válido', 'error'); return; }
 
@@ -3435,6 +3951,7 @@ function setStudentTab(tab) {
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0, 0);
 }
 function setAdminTab(tab) {
+  if (tab !== 'settings') clearWeeklyBlockDrafts();
   state.adminTab = tab;
   saveUiPrefs();
   if (state.pendingBuildUpdate && applyPendingBuildUpdateIfSafe().action === 'reloaded') return;
@@ -3698,9 +4215,11 @@ function render(options = {}) {
 }
 
 function renderLanding() {
-  const activeCountries = getActiveCountries();
-  const defaultRegTz = state.regDraft?.residenceTz
-    || (activeCountries.some(c => c.tz === detectedTz) ? detectedTz : '');
+  const allRegCountries = getAllCountries();
+  const hasDraftTz = Boolean(state.regDraft && Object.prototype.hasOwnProperty.call(state.regDraft, 'residenceTz'));
+  const defaultRegTz = hasDraftTz
+    ? (state.regDraft.residenceTz || '')
+    : (resolveCountryByTz(detectedTz, allRegCountries)?.tz || '');
   const draft = state.regDraft || {};
   const todayDateStr = parts(new Date(), ARG_TZ).date;
   const animateDrawer = _animateMobileAuthDrawer;
@@ -3881,10 +4400,14 @@ function renderLanding() {
                 </div>
                 <div><label for="reg-email" class="block text-xs font-medium text-secondary mb-1">Mail</label><input id="reg-email" type="email" autocomplete="email" required value="${escHtml(draft.email || '')}" placeholder="tu@email.com" class="field w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" /></div>
                 <div>
-                  <label for="reg-tz" class="block text-xs font-medium text-secondary mb-1">País donde resides</label>
-                  <select id="reg-tz" required class="field field-select w-full min-h-[46px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm">
-                    ${renderCountryOptionsHTML(defaultRegTz, { includePlaceholder: true })}
-                  </select>
+                  <label for="reg-tz-search" class="block text-xs font-medium text-secondary mb-1">País donde resides</label>
+                  ${renderCountrySearchPickerHTML({
+        id: 'reg-tz',
+        selectedTz: defaultRegTz,
+        placeholder: 'Buscar país... (ej. Argentina, España)',
+        inputClass: 'field w-full min-h-[46px] sm:min-h-[44px] pl-9 pr-10 py-2.5 rounded-xl text-sm',
+        syncRegDraft: true
+      })}
                 </div>
                 <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl font-medium text-sm mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Creando sesión...</span>` : 'Crear sesión e ingresar'}</button>
               </form>
@@ -3997,10 +4520,13 @@ function getStudentHTML() {
             <input id="prof-email" type="email" required value="${escHtml(st.email)}" class="field w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm" />
           </div>
           <div>
-            <label for="prof-tz" class="block text-xs font-medium text-secondary mb-1.5">País donde resides</label>
-            <select id="prof-tz" class="field field-select w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm">
-              ${renderCountryOptionsHTML(st.residenceTz)}
-            </select>
+            <label for="prof-tz-search" class="block text-xs font-medium text-secondary mb-1.5">País donde resides</label>
+            ${renderCountrySearchPickerHTML({
+      id: 'prof-tz',
+      selectedTz: st.residenceTz,
+      placeholder: 'Buscar país... (ej. Argentina, España)',
+      inputClass: 'field w-full min-h-[44px] pl-9 pr-10 py-2.5 rounded-xl text-sm'
+    })}
             <p class="text-[11px] text-muted mt-1.5">Los cambios se aplican de inmediato a tu disponibilidad y recordatorios.</p>
           </div>
           <button type="submit" ${state.busy || !state.isOnline ? 'disabled' : ''} class="btn-primary w-full min-h-[46px] py-3 rounded-xl text-sm font-medium mt-1 inline-flex items-center justify-center gap-2 disabled:opacity-60">${state.busy ? `${ICON.spinner}<span>Guardando...</span>` : 'Guardar cambios'}</button>
@@ -4652,8 +5178,11 @@ function getAdminHTML() {
         <div class="lg:col-span-2 space-y-5 sm:space-y-6">
           <div class="surface rounded-2xl p-5 sm:p-6">
             <div class="flex items-baseline justify-between gap-2 mb-3">
-              <h3 class="text-sm font-semibold text-[#2E1A47]">Días y horarios de atención</h3>
-              <span class="text-[11px] text-[#D46250] font-medium">Hora Argentina</span>
+              <div>
+                <h3 class="text-sm font-semibold text-[#2E1A47]">Días y horarios de atención</h3>
+                <p class="text-[11px] text-muted mt-0.5 leading-relaxed">Los días u horarios nuevos quedan disponibles a partir del momento en que se agregan.</p>
+              </div>
+              <span class="text-[11px] text-[#D46250] font-medium shrink-0">Hora Argentina</span>
             </div>
             <div class="divide-y divide-[#F1E7F4]">
               ${[1, 2, 3, 4, 5, 6, 0].map(d => {
@@ -4665,13 +5194,25 @@ function getAdminHTML() {
                       <span class="${dr.on ? 'font-medium text-[#2E1A47]' : 'text-muted'}">${DAYS_NAME[d]}</span>
                     </label>
                     <div class="flex-1 space-y-2 min-w-0">
-                      ${dr.on ? dr.blocks.map((b, i) => `
-                        <div class="grid grid-cols-[1fr_auto_1fr_auto] sm:flex items-center gap-2 text-xs">
-                          <input type="time" value="${b.start}" onchange="updateWeeklyBlockTime(${d},${i},'start',this.value)" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
-                          <span class="text-muted text-center">a</span>
-                          <input type="time" value="${b.end}" onchange="updateWeeklyBlockTime(${d},${i},'end',this.value)" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
-                          <button onclick="removeWeeklyBlock(${d},${i})" aria-label="Quitar bloque" class="min-h-[38px] text-muted hover:text-[#B84747] px-2 rounded-lg hover:bg-[#FFF5F4] transition">Quitar</button>
-                        </div>`).join('') + `
+                      ${dr.on ? dr.blocks.map((b, i) => {
+        const draft = _weeklyBlockDrafts.get(`${d}:${i}`);
+        const curStart = draft ? draft.start : b.start;
+        const curEnd = draft ? draft.end : b.end;
+        const isDirty = Boolean(draft && (draft.start !== b.start || draft.end !== b.end));
+        return `
+                        <div id="block-row-${d}-${i}" class="flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs rounded-xl transition ${isDirty ? 'p-1.5 -mx-1.5 bg-[#FAF7FC] border border-[#DECBE9]' : ''}">
+                          <div class="grid grid-cols-[1fr_auto_1fr] sm:flex items-center gap-2 flex-1 sm:flex-initial min-w-[200px]">
+                            <input id="block-start-${d}-${i}" type="time" value="${curStart}" aria-label="Hora de inicio de franja ${i + 1} del ${DAYS_NAME[d]}" oninput="onWeeklyBlockDraftChange(${d},${i})" onchange="onWeeklyBlockDraftChange(${d},${i})" onkeydown="onWeeklyBlockKeydown(event,${d},${i})" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
+                            <span class="text-muted text-center">a</span>
+                            <input id="block-end-${d}-${i}" type="time" value="${curEnd}" aria-label="Hora de fin de franja ${i + 1} del ${DAYS_NAME[d]}" oninput="onWeeklyBlockDraftChange(${d},${i})" onchange="onWeeklyBlockDraftChange(${d},${i})" onkeydown="onWeeklyBlockKeydown(event,${d},${i})" class="field min-w-0 w-full sm:w-auto min-h-[38px] px-2.5 py-1.5 rounded-xl tabular" />
+                          </div>
+                          <div class="flex items-center gap-1.5 shrink-0 ml-auto sm:ml-0">
+                            <button id="block-save-${d}-${i}" type="button" onclick="saveWeeklyBlock(${d},${i})" class="${isDirty ? '' : 'hidden'} btn-primary min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium shrink-0">Guardar</button>
+                            <button id="block-cancel-${d}-${i}" type="button" onclick="cancelWeeklyBlockEdit(${d},${i})" aria-label="Cancelar cambios de franja" class="${isDirty ? '' : 'hidden'} btn-ghost min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium shrink-0">Cancelar</button>
+                            <button id="block-remove-${d}-${i}" type="button" onclick="removeWeeklyBlock(${d},${i})" aria-label="Quitar bloque" class="${isDirty ? 'hidden' : ''} min-h-[38px] text-muted hover:text-[#B84747] px-2 rounded-lg hover:bg-[#FFF5F4] transition">Quitar</button>
+                          </div>
+                        </div>`;
+      }).join('') + `
                         <div class="p-2 rounded-xl bg-[#FAF7FC]/85 border border-dashed border-[#E3D5EE]">
                           <div class="text-[10px] font-medium uppercase tracking-wider text-muted mb-1.5">Nueva franja</div>
                           <div class="grid grid-cols-[1fr_auto_1fr_auto] sm:flex items-center gap-2 text-xs">
@@ -4813,11 +5354,23 @@ Object.assign(window, {
   updateRule,
   toggleAllowStudentFixed,
   toggleWeeklyDay,
+  onWeeklyBlockDraftChange,
+  onWeeklyBlockKeydown,
+  cancelWeeklyBlockEdit,
+  saveWeeklyBlock,
   updateWeeklyBlockTime,
   removeWeeklyBlock,
   addWeeklyBlock,
   addAdminCountry,
   removeAdminCountry,
+  openCountryPicker,
+  toggleCountryPicker,
+  onCountryPickerInput,
+  selectCountryPicker,
+  clearCountryPicker,
+  onCountryPickerKeydown,
+  closeCountryPicker,
+  closeCountryPickerDeferred,
   openAdminCreateStudent,
   handleAdminCreateStudent,
   openFicha,

@@ -43,6 +43,7 @@ rules_version = '2';
 //   - whatsappNumber: string (required, 8..15 digits) - clinic WhatsApp number
 //   - blocked: list (required, max 60 YYYY-MM-DD strings) - blocked clinic dates
 //   - countries: list (optional, 1..60 maps { name: string 2..60, tz: IANA string 3..64 }) - available countries/timezones
+//   - immediateWindows: list (optional, 1..60 maps { start: ISO string, end: ISO string, end > start }) - immediate booking windows
 //   - weekly: map (required, keys "0".."6" -> { on: bool, blocks: list <= 8 })
 //   - updatedAt: timestamp or ISO string (optional, 20..35 chars if string)
 //
@@ -217,6 +218,18 @@ service cloud.firestore {
              list[0].tz.size() <= 64;
     }
 
+    // Validate 1..60 immediate booking windows (flat, zero nested-helper/let blowup)
+    function isValidImmediateWindowsList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 60 &&
+             list[0] is map &&
+             list[0].size() == 2 &&
+             isValidIsoDateString(list[0].start) &&
+             isValidIsoDateString(list[0].end) &&
+             list[0].end > list[0].start;
+    }
+
     // Validate a single day entry in weekly schedule (flat, zero nested-helper/let blowup)
     function isValidWeeklyDay(day) {
       return day is map &&
@@ -259,7 +272,8 @@ service cloud.firestore {
              hasOnlyAllowedFields(data, [
                'duration', 'buffer', 'minHours', 'maxDays',
                'defaultFixedCount', 'allowStudentFixed',
-               'whatsappNumber', 'blocked', 'countries', 'weekly', 'updatedAt'
+               'whatsappNumber', 'blocked', 'countries', 'immediateWindows',
+               'weekly', 'updatedAt'
              ]) &&
              data.duration is int && data.duration >= 15 && data.duration <= 180 &&
              data.buffer is int && data.buffer >= 0 && data.buffer <= 60 &&
@@ -270,6 +284,7 @@ service cloud.firestore {
              data.whatsappNumber is string && data.whatsappNumber.matches('^[0-9]{8,15}$') &&
              isValidBlockedList(data.blocked) &&
              (!('countries' in data) || isValidCountriesList(data.countries)) &&
+             (!('immediateWindows' in data) || isValidImmediateWindowsList(data.immediateWindows)) &&
              isValidWeekly(data.weekly) &&
              isValidOptionalTimestampOrIso(data, 'updatedAt');
     }
